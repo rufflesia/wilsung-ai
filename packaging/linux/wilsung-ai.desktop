@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Wilsung AI
+GenericName=Glucose Assistant & Desktop Widget
+Comment=Your AI-Powered Glucose Assistant & Desktop Widget (Compatible with Dexcom G7 / ONE+)
+Exec=/usr/local/bin/wilsung-ai
+Icon=wilsung-ai
+Terminal=false
+Categories=Utility;MedicalSoftware;
+StartupNotify=false

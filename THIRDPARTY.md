@@ -1,0 +1,51 @@
+# Third-Party Notices & Trademark Acknowledgments
+
+Wilsung AI is an independent open-source desktop application and relies on third-party libraries, build tools, and external service ecosystems. This document lists all applicable trademark notices, medical disclaimers, and third-party software licenses.
+
+---
+
+## 1. Dexcom Trademark & Non-Affiliation Notice
+
+* **Independent Project:** Wilsung AI is an **unofficial, independent, community-developed** software project. It is **not affiliated with, endorsed by, sponsored by, maintained by, or officially supported by Dexcom, Inc.**
+* **Trademarks:** **Dexcom**, **Dexcom G7**, **Dexcom G6**, **Dexcom ONE+**, **Dexcom Share**, **Dexcom Follow**, and **Dexcom CLARITY** are registered trademarks or trademarks of **Dexcom, Inc.** in the United States and/or other countries. All product names, logos, and brands mentioned in this project remain the property of their respective owners and are used solely to indicate technical compatibility.
+* **Service Terms:** Users are responsible for complying with Dexcom's Terms of Use and Privacy Policy when connecting their own Dexcom Share account, importing personal Dexcom CLARITY CSV exports, or using developer credentials with the official Dexcom API v3.
+
+---
+
+## 2. Medical Safety Disclaimer
+
+* **Not a Medical Device:** Wilsung AI is **not** a medical device and has **not** been cleared, approved, or certified by the U.S. Food and Drug Administration (FDA), the European Medicines Agency (EMA / CE MDR), or any other regulatory authority.
+* **Informational Use Only:** All glucose readings, charts, trend arrows, event markers, and alerts displayed by Wilsung AI are provided strictly for personal convenience, visualization, and data logging.
+* **No Treatment Decisions:** **Never** make insulin dosing, carbohydrate treatment, or medical care decisions based solely on data displayed in Wilsung AI. Always rely on your official Dexcom receiver/mobile application and confirm with a blood glucose meter whenever readings do not match your symptoms.
+
+---
+
+## 3. Third-Party Runtime Dependencies
+
+| Component | Upstream Project / Author | License | Purpose in Wilsung AI |
+|---|---|---|---|
+| **PyQt6** | Riverbank Computing Limited (`https://riverbankcomputing.com/software/pyqt/`) | GNU GPL v3.0 | Native cross-platform desktop UI, system tray, custom QPainter charts & animations |
+| **Qt 6** | The Qt Company Ltd. (`https://www.qt.io/`) | GNU LGPL v3.0 / GPL v3.0 | Underlying GUI and networking framework used by PyQt6 |
+| **pydexcom** | Gage Benne & contributors (`https://github.com/gagebenne/pydexcom`) | MIT License | Python client for retrieving personal glucose readings via Dexcom Share |
+| **Requests** | Python Software Foundation / Kenneth Reitz (`https://requests.readthedocs.io/`) | Apache License 2.0 | HTTP client for Dexcom Share and optional Dexcom API v3 OAuth2 endpoints |
+| **urllib3** | Andrey Petrov & contributors (`https://urllib3.readthedocs.io/`) | MIT License | HTTP connection pooling (dependency of `requests`) |
+| **certifi** | Kenneth Reitz & contributors (`https://github.com/certifi/python-certifi`) | MPL-2.0 | Root TLS certificate bundle (dependency of `requests`) |
+| **charset-normalizer** | Ahmed Tahri (`https://github.com/Ousret/charset_normalizer`) | MIT License | Character encoding detection (dependency of `requests`) |
+| **idna** | Kim Davies (`https://github.com/kjd/idna`) | BSD-3-Clause | Internationalized Domain Names support (dependency of `requests`) |
+
+---
+
+## 4. Build, Packaging & Typography Tools
+
+| Component | Upstream Project / Author | License | Purpose |
+|---|---|---|---|
+| **PyInstaller** | PyInstaller Development Team (`https://pyinstaller.org/`) | GPL v2.0 (with Bootloader Exception) | Packages standalone Windows `.exe` and Linux binaries in GitHub Actions |
+| **Inno Setup** | Jordan Russell (`https://jrsoftware.org/isinfo.php`) | Inno Setup License (Modified BSD) | Builds the native Windows Setup wizard (`WilsungAI-Setup.exe`) in GitHub Actions |
+| **DM Sans** | Colophon Foundry / Google Fonts (`https://fonts.google.com/specimen/DM+Sans`) | SIL Open Font License 1.1 | Primary UI font family fallback |
+| **softprops/action-gh-release** | Doug Tangren (`https://github.com/softprops/action-gh-release`) | MIT License | Publishes compiled Windows and Linux binaries to GitHub Releases |
+
+---
+
+## 5. License Texts & Source Availability
+
+Full license texts for each third-party package are available at their respective upstream repositories listed above and are also included inside the Python package metadata of installed distributions. In accordance with GNU GPL v3.0, the complete corresponding source code for Wilsung AI is publicly distributed in this repository.

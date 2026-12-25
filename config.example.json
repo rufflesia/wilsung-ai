@@ -1,0 +1,26 @@
+{
+  "share": {
+    "enabled": true,
+    "username": "",
+    "password": "",
+    "region": "auto"
+  },
+  "dexcom_v3": {
+    "enabled": false,
+    "environment": "eu",
+    "client_id": "",
+    "client_secret": "",
+    "redirect_uri": "http://127.0.0.1:8765/callback",
+    "access_token": "",
+    "refresh_token": "",
+    "expires_at": 0
+  },
+  "language": "auto",
+  "poll_interval_seconds": 60,
+  "v3_poll_interval_seconds": 300,
+  "backfill_minutes": 1440,
+  "history_file": "glucose_history.json",
+  "events_file": "events_history.json",
+  "db_file": "glucose_monitor.db",
+  "retention_days": 365
+}

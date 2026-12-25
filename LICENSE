@@ -1,0 +1,28 @@
+Wilsung AI — License Notice
+SPDX-License-Identifier: GPL-3.0-or-later
+
+Copyright (c) 2026 Wilsung AI
+
+This program is free software: you can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by the
+Free Software Foundation, either version 3 of the License, or (at your
+option) any later version.
+
+This program is distributed in the hope that it will be useful, but
+WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General
+Public License for more details.
+
+The full canonical text of the GNU General Public License version 3 is
+available at:
+https://www.gnu.org/licenses/gpl-3.0.txt
+
+Why GPL-3.0-or-later?
+Wilsung AI builds its desktop interface using PyQt6, which is licensed
+under the GNU General Public License v3.0. Releasing Wilsung AI under
+GPL-3.0-or-later ensures full open-source license compliance for both
+source code and compiled Windows / Linux releases.
+
+Additional Trademark & Medical Notices
+See THIRDPARTY.md for Dexcom trademark acknowledgments, third-party
+software licenses, and medical safety disclaimers.

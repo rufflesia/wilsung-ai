@@ -1,0 +1,589 @@
+import math
+import time
+from datetime import datetime
+from typing import Any, Dict, List, Optional, Tuple
+
+from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer
+from PyQt6.QtGui import (
+    QColor,
+    QFont,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPolygonF,
+)
+from PyQt6.QtWidgets import QWidget
+
+from wilsung_ai.i18n import I18nManager
+
+
+CHART_MODES = ["line_dots", "smooth_area", "dots_only", "step_bars"]
+
+EVENT_COLORS = {
+    "carb": QColor("#FDBA12"),
+    "insulin": QColor("#38BDF8"),
+    "exercise": QColor("#C084FC"),
+    "health": QColor("#FB7185"),
+    "bgm": QColor("#F8FAFC"),
+}
+
+
+def is_glucose_normal(value: Optional[int]) -> bool:
+    if value is None:
+        return True
+    if 70 <= value <= 180:
+        return True
+    return False
+
+
+def get_glucose_color(value: Optional[int], stale: bool = False) -> QColor:
+    if stale or value is None:
+        return QColor("#7D91AD")
+    if 70 <= value <= 180:
+        return QColor("#FDBA12")
+    return QColor("#FF453A")
+
+
+def get_wave_color(value: Optional[int]) -> QColor:
+    if value is None:
+        return QColor("#FDBA12")
+    if 70 <= value <= 180:
+        return QColor("#FDBA12")
+    return QColor("#FF453A")
+
+
+class GlucoseChartWidget(QWidget):
+    def __init__(self, i18n: I18nManager, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.i18n = i18n
+        self.setMinimumHeight(132)
+        self.setMouseTracking(True)
+
+        self._readings: List[Dict[str, Any]] = []
+        self._events: List[Dict[str, Any]] = []
+        self._hours: int = 3
+        self._chart_mode: str = "line_dots"
+        self._filters: Dict[str, bool] = {
+            "carb": True,
+            "insulin": True,
+            "exercise": True,
+            "health": True,
+            "bgm": True,
+            "source_api": True,
+            "source_ui": True,
+        }
+
+        self._points: List[Tuple[QPointF, Dict[str, Any]]] = []
+        self._event_markers: List[Tuple[QPointF, Dict[str, Any]]] = []
+        self._hovered_point: Optional[Tuple[QPointF, Dict[str, Any]]] = None
+        self._hovered_event: Optional[Tuple[QPointF, Dict[str, Any]]] = None
+
+        self._waves: List[Dict[str, Any]] = []
+        self._wave_timer = QTimer(self)
+        self._wave_timer.setInterval(20)
+        self._wave_timer.timeout.connect(self._tick_waves)
+
+    def set_data(
+        self,
+        readings_24h: List[Dict[str, Any]],
+        events_24h: List[Dict[str, Any]],
+        hours: int,
+    ) -> None:
+        self._hours = hours
+        now_ts = int(time.time())
+        cutoff = now_ts - hours * 3600
+
+        filtered_readings: List[Dict[str, Any]] = []
+        for r in readings_24h:
+            if int(r.get("epoch", 0)) >= cutoff:
+                filtered_readings.append(r)
+        self._readings = filtered_readings
+
+        filtered_events: List[Dict[str, Any]] = []
+        for ev in events_24h:
+            ep = int(ev.get("event_epoch", 0))
+            if ep >= cutoff and ep <= now_ts + 300:
+                filtered_events.append(ev)
+        self._events = filtered_events
+
+        self._hovered_point = None
+        self._hovered_event = None
+        self.update()
+
+    def set_chart_mode(self, mode: str) -> None:
+        if mode in CHART_MODES:
+            self._chart_mode = mode
+            self.update()
+
+    def set_filters(self, filters: Dict[str, bool]) -> None:
+        self._filters = dict(filters)
+        self.update()
+
+    def trigger_wave(self, glucose_value: Optional[int]) -> None:
+        color = get_wave_color(glucose_value)
+        now = time.monotonic()
+        for idx in range(2):
+            self._waves.append(
+                {
+                    "start": now + idx * 0.20,
+                    "duration": 0.95,
+                    "color": color,
+                }
+            )
+        if not self._wave_timer.isActive():
+            self._wave_timer.start()
+        self.update()
+
+    def _tick_waves(self) -> None:
+        now = time.monotonic()
+        alive: List[Dict[str, Any]] = []
+        for w in self._waves:
+            if now < w["start"] + w["duration"]:
+                alive.append(w)
+        self._waves = alive
+        if not self._waves:
+            self._wave_timer.stop()
+        self.update()
+
+    def _dot_radius_for_hours(self) -> float:
+        if self._hours <= 1:
+            return 3.4
+        if self._hours <= 3:
+            return 2.6
+        if self._hours <= 6:
+            return 2.1
+        if self._hours <= 12:
+            return 1.4
+        return 1.1
+
+    def _event_is_visible(self, ev: Dict[str, Any]) -> bool:
+        ev_type = str(ev.get("event_type", "health")).lower()
+        if not self._filters.get(ev_type, True):
+            return False
+        src = str(ev.get("source", "manual")).lower()
+        if src in ("dexcom_v3", "clarity_csv"):
+            if not self._filters.get("source_api", True):
+                return False
+        else:
+            if not self._filters.get("source_ui", True):
+                return False
+        return True
+
+    def mouseMoveEvent(self, event) -> None:
+        pos = event.position()
+
+        best_ev: Optional[Tuple[QPointF, Dict[str, Any]]] = None
+        best_ev_dist = 14.0 * 14.0
+        for pt, ev in self._event_markers:
+            dx = pt.x() - pos.x()
+            dy = pt.y() - pos.y()
+            d2 = dx * dx + dy * dy
+            if d2 < best_ev_dist:
+                best_ev_dist = d2
+                best_ev = (pt, ev)
+
+        best_pt: Optional[Tuple[QPointF, Dict[str, Any]]] = None
+        if best_ev is None:
+            best_pt_dist = 18.0 * 18.0
+            for pt, reading in self._points:
+                dx = pt.x() - pos.x()
+                dy = pt.y() - pos.y()
+                d2 = dx * dx + dy * dy
+                if d2 < best_pt_dist:
+                    best_pt_dist = d2
+                    best_pt = (pt, reading)
+
+        if best_ev != self._hovered_event or best_pt != self._hovered_point:
+            self._hovered_event = best_ev
+            self._hovered_point = best_pt
+            self.update()
+
+    def leaveEvent(self, event) -> None:
+        if self._hovered_point is not None or self._hovered_event is not None:
+            self._hovered_point = None
+            self._hovered_event = None
+            self.update()
+        super().leaveEvent(event)
+
+    def _build_smooth_path(self, seg: List[Tuple[QPointF, Dict[str, Any]]]) -> QPainterPath:
+        path = QPainterPath(seg[0][0])
+        if len(seg) == 2:
+            path.lineTo(seg[1][0])
+            return path
+        for i in range(len(seg) - 1):
+            p0 = seg[i][0]
+            if i > 0:
+                p_prev = seg[i - 1][0]
+            else:
+                p_prev = p0
+            p1 = seg[i + 1][0]
+            if i + 2 < len(seg):
+                p_next = seg[i + 2][0]
+            else:
+                p_next = p1
+            c1 = QPointF(p0.x() + (p1.x() - p_prev.x()) / 6.0, p0.y() + (p1.y() - p_prev.y()) / 6.0)
+            c2 = QPointF(p1.x() - (p_next.x() - p0.x()) / 6.0, p1.y() - (p_next.y() - p0.y()) / 6.0)
+            path.cubicTo(c1, c2, p1)
+        return path
+
+    def _draw_event_shape(
+        self,
+        painter: QPainter,
+        pt: QPointF,
+        ev: Dict[str, Any],
+        highlighted: bool,
+    ) -> None:
+        ev_type = str(ev.get("event_type", "health")).lower()
+        src = str(ev.get("source", "manual")).lower()
+        status = str(ev.get("status", "CONFIRMED")).upper()
+        color = EVENT_COLORS.get(ev_type, QColor("#F8FAFC"))
+
+        r = 5.0
+        if self._hours >= 12:
+            r = 4.0
+        if highlighted:
+            r += 1.6
+
+        if src in ("dexcom_v3", "clarity_csv"):
+            ring_pen = QPen(QColor(248, 250, 252, 220), 1.4)
+            painter.setPen(ring_pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(pt, r + 2.4, r + 2.4)
+        elif status in ("PLANNED", "AWAITING_CONFIRMATION"):
+            dash_pen = QPen(color, 1.2, Qt.PenStyle.DashLine)
+            painter.setPen(dash_pen)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(pt, r + 2.6, r + 2.6)
+
+        painter.setPen(QPen(QColor(11, 23, 42, 230), 1.1))
+        painter.setBrush(color)
+
+        if ev_type == "carb":
+            diamond = QPolygonF(
+                [
+                    QPointF(pt.x(), pt.y() - r),
+                    QPointF(pt.x() + r, pt.y()),
+                    QPointF(pt.x(), pt.y() + r),
+                    QPointF(pt.x() - r, pt.y()),
+                ]
+            )
+            painter.drawPolygon(diamond)
+        elif ev_type == "insulin":
+            tri = QPolygonF(
+                [
+                    QPointF(pt.x() - r, pt.y() - r * 0.75),
+                    QPointF(pt.x() + r, pt.y() - r * 0.75),
+                    QPointF(pt.x(), pt.y() + r * 1.05),
+                ]
+            )
+            painter.drawPolygon(tri)
+        elif ev_type == "exercise":
+            sq = QRectF(pt.x() - r * 0.85, pt.y() - r * 0.85, r * 1.7, r * 1.7)
+            painter.drawRoundedRect(sq, 2.2, 2.2)
+        elif ev_type == "health":
+            cross_pen = QPen(color, 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            painter.setPen(cross_pen)
+            painter.drawLine(QPointF(pt.x() - r * 0.8, pt.y()), QPointF(pt.x() + r * 0.8, pt.y()))
+            painter.drawLine(QPointF(pt.x(), pt.y() - r * 0.8), QPointF(pt.x(), pt.y() + r * 0.8))
+        else:
+            painter.setPen(QPen(QColor("#F8FAFC"), 1.6))
+            painter.setBrush(QColor(11, 23, 42, 230))
+            painter.drawEllipse(pt, r * 0.85, r * 0.85)
+
+    def _format_event_tooltip(self, ev: Dict[str, Any]) -> str:
+        ev_type = str(ev.get("event_type", "health")).lower()
+        val = float(ev.get("value", 0.0))
+        sub = str(ev.get("subtype", "")).lower()
+        src = str(ev.get("source", "manual")).lower()
+        t_str = datetime.fromtimestamp(int(ev["event_epoch"])).strftime("%H:%M")
+
+        if ev_type == "carb":
+            label = f"{self.i18n.t('filter_carbs')} {val:g}g"
+        elif ev_type == "insulin":
+            label = f"{self.i18n.t('filter_insulin')} {val:g}U"
+        elif ev_type == "exercise":
+            label = f"{self.i18n.t('filter_exercise')} {val:g}m"
+        elif ev_type == "bgm":
+            label = f"{self.i18n.t('filter_bgm')} {val:g}"
+        else:
+            if sub == "sleep" and val > 0:
+                label = f"{self.i18n.t('sub_sleep')} {val:g}h"
+            else:
+                label = self.i18n.t("filter_health")
+
+        if src in ("dexcom_v3", "clarity_csv"):
+            src_tag = "API"
+        else:
+            src_tag = "UI"
+        return f"{label} · {src_tag} · {t_str}"
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        rect = QRectF(self.rect())
+        pad_l = 30.0
+        pad_r = 12.0
+        pad_t = 14.0
+        pad_b = 20.0
+        plot = QRectF(
+            rect.left() + pad_l,
+            rect.top() + pad_t,
+            max(10.0, rect.width() - pad_l - pad_r),
+            max(10.0, rect.height() - pad_t - pad_b),
+        )
+
+        bg_path = QPainterPath()
+        bg_path.addRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 14, 14)
+        painter.fillPath(bg_path, QColor(8, 18, 34, 210))
+        painter.setPen(QPen(QColor(253, 186, 18, 28), 1))
+        painter.drawPath(bg_path)
+
+        values: List[int] = []
+        for r in self._readings:
+            if "value" in r:
+                values.append(int(r["value"]))
+
+        if values:
+            min_y = min(55, min(values) - 15)
+            max_y = max(210, max(values) + 20)
+        else:
+            min_y = 55
+            max_y = 210
+        span_y = max(1.0, float(max_y - min_y))
+
+        def map_y(val: float) -> float:
+            ratio = (val - min_y) / span_y
+            return plot.bottom() - ratio * plot.height()
+
+        y_180 = map_y(180)
+        y_70 = map_y(70)
+        band_rect = QRectF(plot.left(), y_180, plot.width(), max(1.0, y_70 - y_180))
+        painter.fillRect(band_rect, QColor(253, 186, 18, 20))
+
+        low_band = QRectF(plot.left(), y_70, plot.width(), max(1.0, plot.bottom() - y_70))
+        painter.fillRect(low_band, QColor(255, 69, 58, 16))
+
+        high_band = QRectF(plot.left(), plot.top(), plot.width(), max(0.0, y_180 - plot.top()))
+        painter.fillRect(high_band, QColor(255, 69, 58, 10))
+
+        dash_pen = QPen(QColor(176, 192, 214, 46), 1, Qt.PenStyle.DashLine)
+        label_font = QFont("DM Sans", 7)
+        painter.setFont(label_font)
+
+        for ref_val in (180, 70):
+            y_pos = map_y(ref_val)
+            painter.setPen(dash_pen)
+            painter.drawLine(QPointF(plot.left(), y_pos), QPointF(plot.right(), y_pos))
+            painter.setPen(QColor(176, 192, 214, 130))
+            painter.drawText(
+                QRectF(2, y_pos - 7, pad_l - 6, 14),
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                str(ref_val),
+            )
+
+        self._points.clear()
+        self._event_markers.clear()
+
+        if not self._readings:
+            painter.setPen(QColor(176, 192, 214, 130))
+            painter.setFont(QFont("DM Sans", 9))
+            painter.drawText(plot, Qt.AlignmentFlag.AlignCenter, self.i18n.t("no_data_range"))
+            return
+
+        max_ep = int(self._readings[0]["epoch"])
+        for r in self._readings:
+            ep_val = int(r["epoch"])
+            if ep_val > max_ep:
+                max_ep = ep_val
+
+        now_ts = max(time.time(), float(max_ep))
+        start_ts = now_ts - self._hours * 3600
+        span_x = max(1.0, float(now_ts - start_ts))
+
+        for r in self._readings:
+            x_ratio = (float(r["epoch"]) - start_ts) / span_x
+            x = plot.left() + max(0.0, min(1.0, x_ratio)) * plot.width()
+            y = map_y(float(r["value"]))
+            self._points.append((QPointF(x, y), r))
+
+        latest_color = get_glucose_color(int(self._readings[-1]["value"]))
+
+        segments: List[List[Tuple[QPointF, Dict[str, Any]]]] = []
+        current_seg: List[Tuple[QPointF, Dict[str, Any]]] = []
+        for item in self._points:
+            if current_seg and (int(item[1]["epoch"]) - int(current_seg[-1][1]["epoch"])) > 960:
+                segments.append(current_seg)
+                current_seg = [item]
+            else:
+                current_seg.append(item)
+        if current_seg:
+            segments.append(current_seg)
+
+        if self._chart_mode in ("line_dots", "smooth_area"):
+            for seg in segments:
+                if len(seg) >= 2:
+                    if self._chart_mode == "smooth_area":
+                        line_path = self._build_smooth_path(seg)
+                    else:
+                        line_path = QPainterPath(seg[0][0])
+                        for pt, _ in seg[1:]:
+                            line_path.lineTo(pt)
+
+                    fill_path = QPainterPath(line_path)
+                    fill_path.lineTo(QPointF(seg[-1][0].x(), plot.bottom()))
+                    fill_path.lineTo(QPointF(seg[0][0].x(), plot.bottom()))
+                    fill_path.closeSubpath()
+
+                    grad = QLinearGradient(0, plot.top(), 0, plot.bottom())
+                    c_top = QColor(latest_color)
+                    if self._chart_mode == "smooth_area":
+                        c_top.setAlpha(80)
+                    else:
+                        c_top.setAlpha(48)
+                    c_bot = QColor(latest_color)
+                    c_bot.setAlpha(0)
+                    grad.setColorAt(0.0, c_top)
+                    grad.setColorAt(1.0, c_bot)
+                    painter.fillPath(fill_path, grad)
+
+                    if self._chart_mode == "smooth_area":
+                        line_color = QColor(latest_color)
+                        line_color.setAlpha(220)
+                        line_w = 2.0
+                    else:
+                        line_color = QColor(248, 250, 252, 165)
+                        line_w = 1.6
+                    line_pen = QPen(line_color, line_w)
+                    line_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                    line_pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+                    painter.setPen(line_pen)
+                    painter.drawPath(line_path)
+
+        elif self._chart_mode == "step_bars":
+            bar_w = max(1.6, min(5.5, plot.width() / max(18.0, float(len(self._points)) * 1.6)))
+            for pt, r in self._points:
+                c = get_glucose_color(int(r["value"]))
+                bar_c = QColor(c)
+                bar_c.setAlpha(165)
+                bar_rect = QRectF(pt.x() - bar_w / 2.0, pt.y(), bar_w, max(2.0, plot.bottom() - pt.y()))
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(bar_c)
+                painter.drawRoundedRect(bar_rect, bar_w / 2.0, bar_w / 2.0)
+
+        dot_radius = self._dot_radius_for_hours()
+        if self._chart_mode == "dots_only":
+            dot_radius = dot_radius + 0.45
+
+        last_idx = len(self._points) - 1
+        for idx, (pt, r) in enumerate(self._points):
+            c = get_glucose_color(int(r["value"]))
+            if idx == last_idx:
+                now_mono = time.monotonic()
+                for w in self._waves:
+                    elapsed = now_mono - w["start"]
+                    if 0.0 <= elapsed <= w["duration"]:
+                        prog = elapsed / w["duration"]
+                        eased = 1.0 - math.pow(1.0 - prog, 2.2)
+                        wave_r = 4.2 + eased * 10.5
+                        alpha = int(max(0.0, (1.0 - prog) * 185.0))
+                        wc = QColor(w["color"])
+                        wc.setAlpha(alpha)
+                        painter.setPen(QPen(wc, 1.5))
+                        painter.setBrush(Qt.BrushStyle.NoBrush)
+                        painter.drawEllipse(pt, wave_r, wave_r)
+
+                halo = QColor(c)
+                halo.setAlpha(75)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(halo)
+                painter.drawEllipse(pt, 5.8, 5.8)
+                painter.setBrush(c)
+                painter.drawEllipse(pt, 3.2, 3.2)
+            elif self._chart_mode != "step_bars":
+                if self._chart_mode == "smooth_area" and self._hours >= 12:
+                    continue
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(c)
+                painter.drawEllipse(pt, dot_radius, dot_radius)
+
+        for ev in self._events:
+            if not self._event_is_visible(ev):
+                continue
+            ev_ep = float(ev["event_epoch"])
+            if ev_ep < start_ts or ev_ep > now_ts:
+                continue
+            x_ratio = (ev_ep - start_ts) / span_x
+            ex = plot.left() + max(0.0, min(1.0, x_ratio)) * plot.width()
+
+            ev_type = str(ev.get("event_type", "health")).lower()
+            if ev_type == "bgm" and float(ev.get("value", 0)) > 20:
+                ey = map_y(float(ev["value"]))
+            elif ev_type == "carb":
+                ey = plot.bottom() - 8.0
+            elif ev_type == "insulin":
+                ey = plot.top() + 8.0
+            elif ev_type == "exercise":
+                ey = plot.bottom() - 20.0
+            else:
+                ey = plot.top() + 20.0
+
+            ep_pt = QPointF(ex, ey)
+            self._event_markers.append((ep_pt, ev))
+            is_hov = self._hovered_event is not None and self._hovered_event[1] == ev
+            self._draw_event_shape(painter, ep_pt, ev, is_hov)
+
+        painter.setPen(QColor(176, 192, 214, 115))
+        painter.setFont(label_font)
+        start_label = datetime.fromtimestamp(start_ts).strftime("%H:%M")
+        mid_label = datetime.fromtimestamp(start_ts + span_x / 2.0).strftime("%H:%M")
+        end_label = datetime.fromtimestamp(now_ts).strftime("%H:%M")
+
+        painter.drawText(QRectF(plot.left(), plot.bottom() + 3, 42, 14), Qt.AlignmentFlag.AlignLeft, start_label)
+        painter.drawText(QRectF(plot.center().x() - 21, plot.bottom() + 3, 42, 14), Qt.AlignmentFlag.AlignCenter, mid_label)
+        painter.drawText(QRectF(plot.right() - 42, plot.bottom() + 3, 42, 14), Qt.AlignmentFlag.AlignRight, end_label)
+
+        if self._hovered_event is not None:
+            h_pt, h_ev = self._hovered_event
+            ev_type = str(h_ev.get("event_type", "health")).lower()
+            h_color = EVENT_COLORS.get(ev_type, QColor("#F8FAFC"))
+            tip_text = self._format_event_tooltip(h_ev)
+            self._draw_tooltip(painter, rect, h_pt, tip_text, h_color)
+        elif self._hovered_point is not None:
+            h_pt, h_r = self._hovered_point
+            h_color = get_glucose_color(int(h_r["value"]))
+            painter.setPen(QPen(QColor(248, 250, 252, 220), 1.5))
+            painter.setBrush(h_color)
+            painter.drawEllipse(h_pt, 4.5, 4.5)
+            t_str = datetime.fromtimestamp(int(h_r["epoch"])).strftime("%H:%M")
+            tip_text = f"{h_r['value']} mg/dL · {t_str}"
+            self._draw_tooltip(painter, rect, h_pt, tip_text, h_color)
+
+    @staticmethod
+    def _draw_tooltip(
+        painter: QPainter,
+        bounds: QRectF,
+        anchor: QPointF,
+        text: str,
+        border_color: QColor,
+    ) -> None:
+        tip_font = QFont("DM Sans", 8, QFont.Weight.DemiBold)
+        painter.setFont(tip_font)
+        fm = painter.fontMetrics()
+        tip_w = fm.horizontalAdvance(text) + 16
+        tip_h = 22
+
+        tx = max(6.0, min(bounds.width() - tip_w - 6.0, anchor.x() - tip_w / 2.0))
+        ty = anchor.y() - tip_h - 10.0
+        if ty < 4.0:
+            ty = anchor.y() + 10.0
+
+        tip_rect = QRectF(tx, ty, tip_w, tip_h)
+        tip_path = QPainterPath()
+        tip_path.addRoundedRect(tip_rect, 8, 8)
+        painter.fillPath(tip_path, QColor(11, 23, 42, 245))
+        painter.setPen(QPen(border_color, 1.1))
+        painter.drawPath(tip_path)
+        painter.setPen(QColor("#F8FAFC"))
+        painter.drawText(tip_rect, Qt.AlignmentFlag.AlignCenter, text)
