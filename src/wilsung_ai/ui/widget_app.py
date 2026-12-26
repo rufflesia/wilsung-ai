@@ -3,6 +3,7 @@ import json
 import logging
 import math
 import os
+import secrets
 import sys
 import time
 from pathlib import Path
@@ -68,12 +69,14 @@ from wilsung_ai.config_manager import ConfigManager
 from wilsung_ai.dexcom_service import DexcomService
 from wilsung_ai.ui.event_input_panel import EventInputPanel
 from wilsung_ai.ui.guide_dialog import GuideDialog
+from wilsung_ai.ui.hidpi import build_crisp_window_icon, configure_hidpi_app
 from wilsung_ai.i18n import I18nManager
 from wilsung_ai.ui.login_dialog import LoginDialog
 from wilsung_ai.ui.settings_dialog import SettingsDialog
 from wilsung_ai.ui.smooth_drawer import SmoothDrawer
 
 from wilsung_ai.paths import get_assets_dir, get_data_dir, get_dictionary_path
+from wilsung_ai.security import load_or_create_ipc_token, write_restricted_bytes
 
 if sys.platform == "win32":
     import winreg
@@ -95,6 +98,8 @@ CONFIG_FILE = BASE_DIR / "config.json"
 LOCK_FILE = BASE_DIR / "wilsung_ai.lock"
 
 STALE_MINUTES = 15
+MAX_OUTER_WAVES = 6
+MAX_IPC_PAYLOAD_BYTES = 128
 OPACITY_PRESETS = [1.0, 0.85, 0.70, 0.55, 0.40]
 COMPACT_FONT_PRESETS = [14, 18, 22, 28, 34]
 
@@ -298,10 +303,11 @@ class GlucoseWidget(QWidget):
         self._is_stale: bool = False
         self._last_icon_signature: Optional[Tuple[Any, ...]] = None
         self._last_seen_reading_epoch: Optional[int] = None
+        self._tray_menu: Optional[QMenu] = None
 
         self._outer_waves: List[Dict[str, Any]] = []
         self._outer_wave_timer = QTimer(self)
-        self._outer_wave_timer.setInterval(18)
+        self._outer_wave_timer.setInterval(33)
         self._outer_wave_timer.timeout.connect(self._tick_outer_waves)
 
         self._setup_window()
@@ -345,7 +351,7 @@ class GlucoseWidget(QWidget):
             "event_filters": self._event_filters,
         }
         try:
-            STATE_FILE.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            write_restricted_bytes(STATE_FILE, json.dumps(payload, indent=2).encode("utf-8"))
         except OSError:
             pass
 
@@ -357,11 +363,8 @@ class GlucoseWidget(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setWindowTitle(APP_NAME)
 
-        if sys.platform == "win32" and APP_ICON_FILE.exists():
-            init_icon = QIcon(str(APP_ICON_FILE))
-        elif APP_LOGO_PNG.exists():
-            init_icon = QIcon(str(APP_LOGO_PNG))
-        else:
+        init_icon = build_crisp_window_icon(ASSETS_DIR)
+        if init_icon.isNull():
             init_icon = self._create_dynamic_icon(None, "", stale=False)
         self.setWindowIcon(init_icon)
         app = QApplication.instance()
@@ -731,6 +734,8 @@ class GlucoseWidget(QWidget):
                     "phase": idx * 2.1,
                 }
             )
+        if len(self._outer_waves) > MAX_OUTER_WAVES:
+            self._outer_waves = self._outer_waves[-MAX_OUTER_WAVES:]
         if not self._outer_wave_timer.isActive():
             self._outer_wave_timer.start()
         self.update()
@@ -888,6 +893,7 @@ class GlucoseWidget(QWidget):
         p = QPainter(pix)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
 
         if stale or value is None:
             bg_color = QColor("#64748B")
@@ -940,7 +946,7 @@ class GlucoseWidget(QWidget):
         p.end()
 
         icon = QIcon()
-        for s in (16, 24, 32, 48, 64):
+        for s in (16, 24, 32, 48, 64, 128):
             icon.addPixmap(
                 pix.scaled(
                     s,
@@ -957,8 +963,10 @@ class GlucoseWidget(QWidget):
             return
         self._last_icon_signature = signature
 
-        if value is None and not stale and APP_ICON_FILE.exists():
-            live_icon = QIcon(str(APP_ICON_FILE))
+        if value is None and not stale:
+            live_icon = build_crisp_window_icon(ASSETS_DIR)
+            if live_icon.isNull():
+                live_icon = self._create_dynamic_icon(None, "", stale=False)
         else:
             live_icon = self._create_dynamic_icon(value, arrow, stale=stale)
         self.setWindowIcon(live_icon)
@@ -1104,19 +1112,23 @@ class GlucoseWidget(QWidget):
         return menu
 
     def _setup_tray(self) -> None:
-        if APP_ICON_FILE.exists():
-            tray_ico = QIcon(str(APP_ICON_FILE))
-        else:
+        tray_ico = build_crisp_window_icon(ASSETS_DIR)
+        if tray_ico.isNull():
             tray_ico = self._create_dynamic_icon(None, "", stale=False)
         self.tray = QSystemTrayIcon(tray_ico, self)
         self.tray.setToolTip(APP_NAME)
-        self.tray.setContextMenu(self._build_context_menu())
+        self._tray_menu = self._build_context_menu()
+        self.tray.setContextMenu(self._tray_menu)
         self.tray.activated.connect(self._on_tray_activated)
         self.tray.show()
 
     def _refresh_tray_menu(self) -> None:
         if hasattr(self, "tray"):
-            self.tray.setContextMenu(self._build_context_menu())
+            old_menu = self._tray_menu
+            self._tray_menu = self._build_context_menu()
+            self.tray.setContextMenu(self._tray_menu)
+            if old_menu is not None:
+                old_menu.deleteLater()
 
     def _restore_position(self) -> None:
         if "x" in self._state and "y" in self._state:
@@ -1565,24 +1577,28 @@ def send_ipc_command(command: bytes = b"SHOW") -> bool:
     return False
 
 
-def start_single_instance_server(app: QApplication, on_activate, on_quit) -> QLocalServer:
+def start_single_instance_server(
+    app: QApplication,
+    on_activate,
+    on_quit,
+    ipc_token: str,
+) -> QLocalServer:
     QLocalServer.removeServer(SINGLE_INSTANCE_SERVER)
     server = QLocalServer(app)
+    expected_quit = f"QUIT:{ipc_token}".encode("ascii")
 
     def _on_new_connection() -> None:
         while server.hasPendingConnections():
             client = server.nextPendingConnection()
-            cmd = b"SHOW"
+            cmd = b""
             if client is not None:
                 client.waitForReadyRead(100)
-                raw = bytes(client.readAll()).strip()
-                if raw:
-                    cmd = raw
+                cmd = bytes(client.read(MAX_IPC_PAYLOAD_BYTES)).strip()
                 client.disconnectFromServer()
                 client.deleteLater()
-            if cmd == b"QUIT":
+            if cmd and secrets.compare_digest(cmd, expected_quit):
                 on_quit()
-            else:
+            elif cmd == b"SHOW" or not cmd:
                 on_activate()
 
     server.newConnection.connect(_on_new_connection)
@@ -1593,6 +1609,7 @@ def start_single_instance_server(app: QApplication, on_activate, on_quit) -> QLo
 
 def main() -> None:
     set_windows_app_id()
+    configure_hidpi_app()
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s [%(levelname)s] %(message)s",
@@ -1616,7 +1633,8 @@ def main() -> None:
             sys.exit(0)
 
     widget = GlucoseWidget(config_manager, i18n)
-    _ipc_server = start_single_instance_server(app, widget._restore_from_anywhere, widget._quit_app)
+    ipc_token = load_or_create_ipc_token(BASE_DIR)
+    _ipc_server = start_single_instance_server(app, widget._restore_from_anywhere, widget._quit_app, ipc_token)
     app.aboutToQuit.connect(lambda: release_single_instance_mutex(mutex_handle))
 
     widget.show()

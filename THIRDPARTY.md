@@ -27,6 +27,7 @@ Wilsung AI is an independent open-source desktop application and relies on third
 | **PyQt6** | Riverbank Computing Limited (`https://riverbankcomputing.com/software/pyqt/`) | GNU GPL v3.0 | Native cross-platform desktop UI, system tray, custom QPainter charts & animations |
 | **Qt 6** | The Qt Company Ltd. (`https://www.qt.io/`) | GNU LGPL v3.0 / GPL v3.0 | Underlying GUI and networking framework used by PyQt6 |
 | **pydexcom** | Gage Benne & contributors (`https://github.com/gagebenne/pydexcom`) | MIT License | Python client for retrieving personal glucose readings via Dexcom Share |
+| **cryptography** | Python Cryptographic Authority (`https://cryptography.io/`) | Apache-2.0 / BSD-3-Clause | AES-256-GCM authenticated encryption at rest for credentials, notes, and history files |
 | **Requests** | Python Software Foundation / Kenneth Reitz (`https://requests.readthedocs.io/`) | Apache License 2.0 | HTTP client for Dexcom Share and optional Dexcom API v3 OAuth2 endpoints |
 | **urllib3** | Andrey Petrov & contributors (`https://urllib3.readthedocs.io/`) | MIT License | HTTP connection pooling (dependency of `requests`) |
 | **certifi** | Kenneth Reitz & contributors (`https://github.com/certifi/python-certifi`) | MPL-2.0 | Root TLS certificate bundle (dependency of `requests`) |
@@ -42,6 +43,8 @@ Wilsung AI is an independent open-source desktop application and relies on third
 | **PyInstaller** | PyInstaller Development Team (`https://pyinstaller.org/`) | GPL v2.0 (with Bootloader Exception) | Packages standalone Windows `.exe` and Linux binaries in GitHub Actions |
 | **Inno Setup** | Jordan Russell (`https://jrsoftware.org/isinfo.php`) | Inno Setup License (Modified BSD) | Builds the native Windows Setup wizard (`WilsungAI-Setup.exe`) in GitHub Actions |
 | **DM Sans** | Colophon Foundry / Google Fonts (`https://fonts.google.com/specimen/DM+Sans`) | SIL Open Font License 1.1 | Primary UI font family fallback |
+| **pytest** | pytest-dev (`https://docs.pytest.org/`) | MIT License | Automated unit, concurrency, crypto, and security regression testing |
+| **Bandit** | PyCQA (`https://bandit.readthedocs.io/`) | Apache-2.0 | Static Python security vulnerability analysis in GitHub Actions |
 | **softprops/action-gh-release** | Doug Tangren (`https://github.com/softprops/action-gh-release`) | MIT License | Publishes compiled Windows and Linux binaries to GitHub Releases |
 
 ---

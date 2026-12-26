@@ -25,8 +25,10 @@ from PyQt6.QtWidgets import (
 from wilsung_ai.config_manager import ConfigManager
 from wilsung_ai.dexcom_v3_client import DexcomV3Client
 from wilsung_ai.i18n import I18nManager
+from wilsung_ai.ui.hidpi import build_crisp_window_icon
 from wilsung_ai.ui.login_dialog import LoginDialog
 from wilsung_ai.ui.smooth_drawer import SmoothDrawer
+from wilsung_ai.security import sanitize_secret_text
 from wilsung_ai.storage import GlucoseStorage
 
 
@@ -65,6 +67,7 @@ class SettingsDialog(QDialog):
         self._poll_buttons: Dict[int, QPushButton] = {}
         self.events_imported = False
         self.account_changed = False
+        self._closed_event = threading.Event()
 
         v3_cfg = config_manager.data.get("dexcom_v3", {})
         self._v3_tokens: Dict[str, Any] = {
@@ -75,9 +78,9 @@ class SettingsDialog(QDialog):
 
         self.setModal(True)
         self.setFixedWidth(404)
-        ico_file = self.assets_dir / "wilsung_ai.ico"
-        if ico_file.exists():
-            self.setWindowIcon(QIcon(str(ico_file)))
+        win_icon = build_crisp_window_icon(self.assets_dir)
+        if not win_icon.isNull():
+            self.setWindowIcon(win_icon)
         self.v3_auth_finished.connect(self._on_v3_auth_done)
         self._build_ui()
         self._load_values()
@@ -518,9 +521,17 @@ class SettingsDialog(QDialog):
             try:
                 client = DexcomV3Client(environment=env, client_id=cid, client_secret=csec)
                 tokens = client.run_interactive_oauth()
-                self.v3_auth_finished.emit(True, "", tokens)
+                if not self._closed_event.is_set():
+                    try:
+                        self.v3_auth_finished.emit(True, "", tokens)
+                    except RuntimeError:
+                        return
             except Exception as exc:
-                self.v3_auth_finished.emit(False, str(exc), {})
+                if not self._closed_event.is_set():
+                    try:
+                        self.v3_auth_finished.emit(False, sanitize_secret_text(str(exc)), {})
+                    except RuntimeError:
+                        return
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -553,3 +564,7 @@ class SettingsDialog(QDialog):
         if self.autostart_chk is not None:
             self._autostart_setter(self.autostart_chk.isChecked())
         self.accept()
+
+    def closeEvent(self, event) -> None:
+        self._closed_event.set()
+        super().closeEvent(event)

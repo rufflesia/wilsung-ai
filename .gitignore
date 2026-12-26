@@ -9,6 +9,9 @@ events_history.json.bak
 *.db-shm
 *.db-wal
 *.lock
+*.key
+.ipc_token
+*.log
 __pycache__/
 *.pyc
 .venv/
@@ -17,5 +20,6 @@ build/
 dist/
 *.spec
 *.egg-info/
+.pytest_cache/
 .idea/
 .vscode/

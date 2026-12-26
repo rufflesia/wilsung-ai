@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from PyQt6.QtCore import QEasingCurve, QPropertyAnimation, QSize, Qt
+from PyQt6.QtCore import QEasingCurve, QPropertyAnimation, Qt
 from PyQt6.QtGui import QFont, QIcon, QMovie
 from PyQt6.QtWidgets import (
     QDialog,
@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import (
 )
 
 from wilsung_ai.i18n import I18nManager
+from wilsung_ai.ui.hidpi import build_crisp_window_icon, render_movie_frame_crisp
 
 
 class GuideDialog(QDialog):
@@ -32,9 +33,9 @@ class GuideDialog(QDialog):
 
         self.setModal(True)
         self.setFixedWidth(408)
-        ico = self.assets_dir.parent / "wilsung_ai.ico"
-        if ico.exists():
-            self.setWindowIcon(QIcon(str(ico)))
+        win_icon = build_crisp_window_icon(self.assets_dir.parent)
+        if not win_icon.isNull():
+            self.setWindowIcon(win_icon)
 
         self._build_ui()
         self._render_step()
@@ -191,10 +192,15 @@ class GuideDialog(QDialog):
         gif_path = self.assets_dir / gif_name
         if gif_path.exists():
             movie = QMovie(str(gif_path))
-            movie.setScaledSize(QSize(360, 220))
-            self.gif_lbl.setMovie(movie)
-            movie.start()
+            movie.setCacheMode(QMovie.CacheMode.CacheAll)
+            movie.frameChanged.connect(self._on_movie_frame)
             self._movie = movie
+            movie.start()
+            self._on_movie_frame(0)
+
+    def _on_movie_frame(self, _frame_number: int) -> None:
+        if self._movie is not None:
+            render_movie_frame_crisp(self._movie, self.gif_lbl, 360, 220)
 
     def _go_prev(self) -> None:
         if self._step > 0:

@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "0.0.1"
+  #define MyAppVersion "0.1.0"
 #endif
 #define MyAppName "Wilsung AI"
 #define MyAppPublisher "Wilsung AI"

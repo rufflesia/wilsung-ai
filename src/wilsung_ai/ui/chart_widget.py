@@ -19,6 +19,7 @@ from wilsung_ai.i18n import I18nManager
 
 
 CHART_MODES = ["line_dots", "smooth_area", "dots_only", "step_bars"]
+MAX_CHART_WAVES = 4
 
 EVENT_COLORS = {
     "carb": QColor("#FDBA12"),
@@ -81,7 +82,7 @@ class GlucoseChartWidget(QWidget):
 
         self._waves: List[Dict[str, Any]] = []
         self._wave_timer = QTimer(self)
-        self._wave_timer.setInterval(20)
+        self._wave_timer.setInterval(33)
         self._wave_timer.timeout.connect(self._tick_waves)
 
     def set_data(
@@ -131,6 +132,8 @@ class GlucoseChartWidget(QWidget):
                     "color": color,
                 }
             )
+        if len(self._waves) > MAX_CHART_WAVES:
+            self._waves = self._waves[-MAX_CHART_WAVES:]
         if not self._wave_timer.isActive():
             self._wave_timer.start()
         self.update()
@@ -477,6 +480,10 @@ class GlucoseChartWidget(QWidget):
             dot_radius = dot_radius + 0.45
 
         last_idx = len(self._points) - 1
+        last_drawn_x = -9999.0
+        min_dot_dx = 0.0
+        if self._hours >= 12:
+            min_dot_dx = 2.0
         for idx, (pt, r) in enumerate(self._points):
             c = get_glucose_color(int(r["value"]))
             if idx == last_idx:
@@ -504,10 +511,14 @@ class GlucoseChartWidget(QWidget):
             elif self._chart_mode != "step_bars":
                 if self._chart_mode == "smooth_area" and self._hours >= 12:
                     continue
+                if min_dot_dx > 0.0 and (pt.x() - last_drawn_x) < min_dot_dx:
+                    continue
+                last_drawn_x = pt.x()
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(c)
                 painter.drawEllipse(pt, dot_radius, dot_radius)
 
+        placed_positions: List[Tuple[float, float]] = []
         for ev in self._events:
             if not self._event_is_visible(ev):
                 continue
@@ -529,6 +540,19 @@ class GlucoseChartWidget(QWidget):
             else:
                 ey = plot.top() + 20.0
 
+            if ev_type != "bgm":
+                overlap_count = 0
+                for px_old, py_old in placed_positions:
+                    if abs(px_old - ex) < 9.0 and abs(py_old - ey) < 9.0:
+                        overlap_count += 1
+                if overlap_count > 0:
+                    shift = min(overlap_count, 2) * 9.0
+                    if ey > plot.center().y():
+                        ey = max(plot.top() + 10.0, ey - shift)
+                    else:
+                        ey = min(plot.bottom() - 10.0, ey + shift)
+
+            placed_positions.append((ex, ey))
             ep_pt = QPointF(ex, ey)
             self._event_markers.append((ep_pt, ev))
             is_hov = self._hovered_event is not None and self._hovered_event[1] == ev

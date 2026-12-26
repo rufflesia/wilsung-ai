@@ -7,16 +7,41 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version label (default: 0.0.1)"
+        description: "Release version label (default: 0.1.0)"
         required: false
-        default: "0.0.1"
+        default: "0.1.0"
 
 permissions:
   contents: write
 
 jobs:
+  test-and-security:
+    name: Pre-Release Test & Security Gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install -r requirements-dev.txt
+
+      - name: Run full test & security suite
+        run: pytest -v
+
+      - name: Run Bandit static security scan
+        run: bandit -r src/ -ll -ii --skip B101,B404,B603
+
   build-windows:
     name: Build Windows (.exe & Installers)
+    needs: [test-and-security]
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -31,7 +56,7 @@ jobs:
           } elseif ("${{ inputs.version }}" -ne "") {
             $v = "${{ inputs.version }}"
           } else {
-            $v = "0.0.1"
+            $v = "0.1.0"
           }
           echo "version=$v" >> $env:GITHUB_OUTPUT
 
@@ -56,6 +81,7 @@ jobs:
             --add-data "locales/dictionary.json;locales" `
             --add-data "assets;assets" `
             --collect-submodules pydexcom `
+            --collect-submodules cryptography `
             src/wilsung_ai/__main__.py
 
       - name: Package Portable ZIP and Embedded Payload
@@ -77,6 +103,7 @@ jobs:
             --add-data "locales/dictionary.json;locales" `
             --add-data "assets;assets" `
             --add-data "build/payload.zip;." `
+            --collect-submodules cryptography `
             src/wilsung_ai/installer_wizard.py
 
       - name: Build Inno Setup Installer (.exe)
@@ -101,6 +128,7 @@ jobs:
 
   build-linux:
     name: Build Linux (.deb & .tar.gz)
+    needs: [test-and-security]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -114,7 +142,7 @@ jobs:
           elif [[ -n "${{ inputs.version }}" ]]; then
             V="${{ inputs.version }}"
           else
-            V="0.0.1"
+            V="0.1.0"
           fi
           echo "version=${V}" >> "${GITHUB_OUTPUT}"
 
@@ -136,7 +164,7 @@ jobs:
 
       - name: Build Linux Binary
         run: |
-          python -m PyInstaller --noconfirm --clean --windowed             --paths src             --name WilsungAI             --add-data "locales/dictionary.json:locales"             --add-data "assets:assets"             --collect-submodules pydexcom             src/wilsung_ai/__main__.py
+          python -m PyInstaller --noconfirm --clean --windowed             --paths src             --name WilsungAI             --add-data "locales/dictionary.json:locales"             --add-data "assets:assets"             --collect-submodules pydexcom             --collect-submodules cryptography             src/wilsung_ai/__main__.py
 
       - name: Package Linux Portable Archive (.tar.gz)
         run: |
@@ -192,9 +220,21 @@ jobs:
   publish-release:
     name: Publish GitHub Release
     needs: [build-windows, build-linux]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
+      - name: Resolve release tag
+        id: tag
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            RAW="${{ inputs.version }}"
+            RAW="${RAW:-0.1.0}"
+            TAG="v${RAW#v}"
+          fi
+          echo "name=${TAG}" >> "${GITHUB_OUTPUT}"
+
       - name: Download Windows Artifacts
         uses: actions/download-artifact@v4
         with:
@@ -210,5 +250,7 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.tag.outputs.name }}
+          name: "Wilsung AI ${{ steps.tag.outputs.name }} — More Security"
           generate_release_notes: true
           files: release-assets/*

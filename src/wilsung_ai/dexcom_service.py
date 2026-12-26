@@ -9,9 +9,13 @@ from pydexcom import Dexcom
 from wilsung_ai.config_manager import ConfigManager
 from wilsung_ai.dexcom_v3_client import DexcomV3Client
 from wilsung_ai.i18n import detect_preferred_regions
+from wilsung_ai.ml_interface import MLDataGateway
+from wilsung_ai.security import sanitize_secret_text
 from wilsung_ai.storage import GlucoseStorage
 
 logger = logging.getLogger(__name__)
+
+MAX_BACKOFF_SECONDS = 600
 
 
 def connect_share_with_auto_region(username: str, password: str, configured_region: str = "auto") -> Tuple[Dexcom, str]:
@@ -54,10 +58,13 @@ class DexcomService:
             events_file_path=str(base_dir / self.config.get("events_file", "events_history.json")),
             db_file_path=str(base_dir / self.config.get("db_file", "glucose_monitor.db")),
             retention_days=int(self.config.get("retention_days", 365)),
+            secret_box=config_manager.secret_box,
         )
+        self.ml_gateway = MLDataGateway(self.storage)
         self.on_update = on_update
         self.on_error = on_error
 
+        self._state_lock = threading.RLock()
         self._dexcom: Optional[Dexcom] = None
         self._v3_client: Optional[DexcomV3Client] = None
         self._stop_event = threading.Event()
@@ -65,52 +72,60 @@ class DexcomService:
         self._thread: Optional[threading.Thread] = None
         self._initial_backfill_done = False
         self._last_v3_pull_ts = 0.0
+        self._consecutive_failures = 0
 
     def reload_config(self) -> None:
-        self.config = self.config_manager.load()
-        self._dexcom = None
-        self._v3_client = None
-        self._initial_backfill_done = False
-        self._last_v3_pull_ts = 0.0
+        with self._state_lock:
+            self.config = self.config_manager.load()
+            self._dexcom = None
+            self._v3_client = None
+            self._initial_backfill_done = False
+            self._last_v3_pull_ts = 0.0
+            self._consecutive_failures = 0
         self.refresh_now()
 
     def _on_v3_tokens_updated(self, bundle: Dict[str, Any]) -> None:
-        v3_cfg = self.config_manager.data.setdefault("dexcom_v3", {})
-        v3_cfg["access_token"] = bundle["access_token"]
-        v3_cfg["refresh_token"] = bundle["refresh_token"]
-        v3_cfg["expires_at"] = bundle["expires_at"]
-        self.config_manager.save()
-
-    def _connect_share(self) -> None:
-        share_cfg = self.config.get("share", {})
-        username = str(share_cfg.get("username", "")).strip()
-        password = str(share_cfg.get("password", ""))
-        region = str(share_cfg.get("region", "auto"))
-
-        client, resolved_region = connect_share_with_auto_region(username, password, region)
-        self._dexcom = client
-        if region == "auto" or region != resolved_region:
-            self.config_manager.data.setdefault("share", {})["region"] = resolved_region
+        with self._state_lock:
+            v3_cfg = self.config_manager.data.setdefault("dexcom_v3", {})
+            v3_cfg["access_token"] = bundle["access_token"]
+            v3_cfg["refresh_token"] = bundle["refresh_token"]
+            v3_cfg["expires_at"] = bundle["expires_at"]
             self.config_manager.save()
 
+    def _connect_share(self) -> Dexcom:
+        with self._state_lock:
+            share_cfg = self.config.get("share", {})
+            username = str(share_cfg.get("username", "")).strip()
+            password = str(share_cfg.get("password", ""))
+            region = str(share_cfg.get("region", "auto"))
+
+        client, resolved_region = connect_share_with_auto_region(username, password, region)
+        with self._state_lock:
+            self._dexcom = client
+            if region == "auto" or region != resolved_region:
+                self.config_manager.data.setdefault("share", {})["region"] = resolved_region
+                self.config_manager.save()
+        return client
+
     def _ensure_v3_client(self) -> Optional[DexcomV3Client]:
-        v3_cfg = self.config.get("dexcom_v3", {})
-        if not v3_cfg.get("enabled", False):
-            return None
-        if not str(v3_cfg.get("access_token", "")).strip():
-            return None
-        if self._v3_client is None:
-            self._v3_client = DexcomV3Client(
-                environment=str(v3_cfg.get("environment", "eu")),
-                client_id=str(v3_cfg.get("client_id", "")),
-                client_secret=str(v3_cfg.get("client_secret", "")),
-                redirect_uri=str(v3_cfg.get("redirect_uri", "http://127.0.0.1:8765/callback")),
-                access_token=str(v3_cfg.get("access_token", "")),
-                refresh_token=str(v3_cfg.get("refresh_token", "")),
-                expires_at=int(v3_cfg.get("expires_at", 0)),
-                on_tokens_updated=self._on_v3_tokens_updated,
-            )
-        return self._v3_client
+        with self._state_lock:
+            v3_cfg = self.config.get("dexcom_v3", {})
+            if not v3_cfg.get("enabled", False):
+                return None
+            if not str(v3_cfg.get("access_token", "")).strip():
+                return None
+            if self._v3_client is None:
+                self._v3_client = DexcomV3Client(
+                    environment=str(v3_cfg.get("environment", "eu")),
+                    client_id=str(v3_cfg.get("client_id", "")),
+                    client_secret=str(v3_cfg.get("client_secret", "")),
+                    redirect_uri=str(v3_cfg.get("redirect_uri", "http://127.0.0.1:8765/callback")),
+                    access_token=str(v3_cfg.get("access_token", "")),
+                    refresh_token=str(v3_cfg.get("refresh_token", "")),
+                    expires_at=int(v3_cfg.get("expires_at", 0)),
+                    on_tokens_updated=self._on_v3_tokens_updated,
+                )
+            return self._v3_client
 
     @staticmethod
     def _serialize_share_reading(reading: Any) -> Dict[str, Any]:
@@ -131,9 +146,11 @@ class DexcomService:
         }
 
     def _pull_share_readings(self, minutes: int, max_count: int) -> List[Dict[str, Any]]:
-        if self._dexcom is None:
-            self._connect_share()
-        raw_readings = self._dexcom.get_glucose_readings(minutes=minutes, max_count=max_count)
+        with self._state_lock:
+            client = self._dexcom
+        if client is None:
+            client = self._connect_share()
+        raw_readings = client.get_glucose_readings(minutes=minutes, max_count=max_count)
         if not raw_readings:
             return []
         result: List[Dict[str, Any]] = []
@@ -146,7 +163,12 @@ class DexcomService:
         added_events = 0
         errors: List[str] = []
 
-        share_cfg = self.config.get("share", {})
+        with self._state_lock:
+            cfg = self.config
+            backfill_done = self._initial_backfill_done
+            last_v3_ts = self._last_v3_pull_ts
+
+        share_cfg = cfg.get("share", {})
         share_active = bool(
             share_cfg.get("enabled", True)
             and str(share_cfg.get("username", "")).strip()
@@ -154,8 +176,8 @@ class DexcomService:
         )
 
         if share_active:
-            if not self._initial_backfill_done:
-                minutes = int(self.config.get("backfill_minutes", 1440))
+            if not backfill_done:
+                minutes = int(cfg.get("backfill_minutes", 1440))
                 max_count = max(1, minutes // 5)
             else:
                 minutes = 30
@@ -170,30 +192,36 @@ class DexcomService:
                     parsed = self._pull_share_readings(minutes=minutes, max_count=max_count)
                     added_readings += self.storage.upsert_readings(parsed)
                 except Exception as second_exc:
-                    errors.append(f"Share: {second_exc}")
+                    errors.append(f"Share: {sanitize_secret_text(str(second_exc))}")
 
         v3_client = self._ensure_v3_client()
-        v3_interval = max(60, int(self.config.get("v3_poll_interval_seconds", 300)))
+        v3_interval = max(60, int(cfg.get("v3_poll_interval_seconds", 300)))
         now_ts = time.time()
-        if v3_client is not None and (not self._initial_backfill_done or (now_ts - self._last_v3_pull_ts) >= v3_interval):
+        if v3_client is not None and (not backfill_done or (now_ts - last_v3_ts) >= v3_interval):
             try:
                 pull_hours = 48
-                if self._initial_backfill_done:
+                if backfill_done:
                     pull_hours = 6
                 v3_events = v3_client.fetch_events(hours=pull_hours)
                 added_events += self.storage.upsert_api_events(v3_events)
                 if not share_active:
                     v3_egvs = v3_client.fetch_egvs(hours=pull_hours)
                     added_readings += self.storage.upsert_readings(v3_egvs)
-                self._last_v3_pull_ts = now_ts
+                with self._state_lock:
+                    self._last_v3_pull_ts = now_ts
             except Exception as v3_exc:
-                errors.append(f"API v3: {v3_exc}")
+                errors.append(f"API v3: {sanitize_secret_text(str(v3_exc))}")
 
         if errors and not added_readings and not added_events and not self.storage.get_latest():
             raise RuntimeError(" | ".join(errors))
 
-        self._initial_backfill_done = True
+        with self._state_lock:
+            self._initial_backfill_done = True
+            self._consecutive_failures = 0
+
         self.storage.refresh_plan_statuses()
+        if added_readings > 0:
+            self.ml_gateway.backfill_actuals()
 
         return {
             "status": "ok",
@@ -220,33 +248,50 @@ class DexcomService:
             "warnings": [],
         }
 
+    def _compute_wait_interval(self) -> int:
+        with self._state_lock:
+            base = max(30, int(self.config.get("poll_interval_seconds", 60)))
+            failures = self._consecutive_failures
+        if failures <= 0:
+            return base
+        factor = min(32, 1 << min(failures, 5))
+        return min(MAX_BACKOFF_SECONDS, base * factor)
+
     def _run_loop(self) -> None:
         while not self._stop_event.is_set():
-            interval = max(30, int(self.config.get("poll_interval_seconds", 60)))
             if self.config_manager.has_valid_connection():
                 try:
                     payload = self.fetch_once()
-                    if self.on_update is not None:
+                    if self.on_update is not None and not self._stop_event.is_set():
                         self.on_update(payload)
                 except Exception as exc:
-                    if self.on_error is not None:
-                        self.on_error(str(exc))
-            self._wake_event.wait(timeout=interval)
+                    with self._state_lock:
+                        self._consecutive_failures += 1
+                    safe_msg = sanitize_secret_text(str(exc))
+                    if self.on_error is not None and not self._stop_event.is_set():
+                        self.on_error(safe_msg)
+            wait_sec = self._compute_wait_interval()
+            self._wake_event.wait(timeout=wait_sec)
             self._wake_event.clear()
 
     def start(self) -> None:
-        if self._thread is not None and self._thread.is_alive():
-            return
-        self._stop_event.clear()
-        self._wake_event.clear()
-        self._thread = threading.Thread(target=self._run_loop, name="DexcomPoller", daemon=True)
-        self._thread.start()
+        with self._state_lock:
+            if self._thread is not None and self._thread.is_alive():
+                return
+            self._stop_event.clear()
+            self._wake_event.clear()
+            self._thread = threading.Thread(target=self._run_loop, name="DexcomPoller", daemon=True)
+            self._thread.start()
 
     def refresh_now(self) -> None:
+        with self._state_lock:
+            self._consecutive_failures = 0
         self._wake_event.set()
 
     def stop(self) -> None:
         self._stop_event.set()
         self._wake_event.set()
-        if self._thread is not None and self._thread.is_alive():
-            self._thread.join(timeout=3)
+        with self._state_lock:
+            t = self._thread
+        if t is not None and t.is_alive():
+            t.join(timeout=3)

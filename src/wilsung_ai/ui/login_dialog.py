@@ -18,7 +18,9 @@ from wilsung_ai.branding import APP_COMPATIBILITY, APP_NAME, APP_TAGLINE
 from wilsung_ai.config_manager import ConfigManager
 from wilsung_ai.dexcom_service import connect_share_with_auto_region
 from wilsung_ai.ui.guide_dialog import GuideDialog
+from wilsung_ai.ui.hidpi import build_crisp_window_icon, load_crisp_pixmap
 from wilsung_ai.i18n import I18nManager
+from wilsung_ai.security import sanitize_secret_text
 
 
 class LoginDialog(QDialog):
@@ -39,12 +41,13 @@ class LoginDialog(QDialog):
         self.guides_dir = self.assets_dir / "guides"
         self.allow_cancel = allow_cancel
         self._password_visible = False
+        self._closed_event = threading.Event()
 
         self.setModal(True)
         self.setFixedWidth(360)
-        ico_file = self.assets_dir / "wilsung_ai.ico"
-        if ico_file.exists():
-            self.setWindowIcon(QIcon(str(ico_file)))
+        win_icon = build_crisp_window_icon(self.assets_dir)
+        if not win_icon.isNull():
+            self.setWindowIcon(win_icon)
         self.auth_finished.connect(self._on_auth_done)
         self._build_ui()
         self._prefill()
@@ -135,13 +138,8 @@ class LoginDialog(QDialog):
         logo_lbl = QLabel()
         logo_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         logo_file = self.assets_dir / "wilsung_ai_logo.png"
-        if logo_file.exists():
-            pix = QPixmap(str(logo_file)).scaled(
-                68,
-                68,
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
+        pix = load_crisp_pixmap(logo_file, 68, 68, self)
+        if pix is not None:
             logo_lbl.setPixmap(pix)
         else:
             logo_lbl.setText("WAI")
@@ -251,9 +249,17 @@ class LoginDialog(QDialog):
         def worker() -> None:
             try:
                 _, detected_region = connect_share_with_auto_region(user, pwd, "auto")
-                self.auth_finished.emit(True, detected_region, "")
+                if not self._closed_event.is_set():
+                    try:
+                        self.auth_finished.emit(True, detected_region, "")
+                    except RuntimeError:
+                        return
             except Exception as exc:
-                self.auth_finished.emit(False, "", str(exc))
+                if not self._closed_event.is_set():
+                    try:
+                        self.auth_finished.emit(False, "", sanitize_secret_text(str(exc)))
+                    except RuntimeError:
+                        return
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -276,3 +282,7 @@ class LoginDialog(QDialog):
             self.error_lbl.setText(t("login_auth_failed"))
             self.error_lbl.setToolTip(err)
             self.error_lbl.show()
+
+    def closeEvent(self, event) -> None:
+        self._closed_event.set()
+        super().closeEvent(event)

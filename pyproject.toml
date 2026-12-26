@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "wilsung-ai"
-version = "0.0.1"
+version = "0.1.0"
 description = "Your AI-Powered Glucose Assistant & Desktop Widget — Compatible with Dexcom G7 / ONE+"
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -13,6 +13,13 @@ dependencies = [
     "PyQt6>=6.6.0",
     "pydexcom>=0.2.3",
     "requests>=2.31.0",
+    "cryptography>=42.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "bandit>=1.7.8",
 ]
 
 [project.gui-scripts]
@@ -20,3 +27,7 @@ wilsung-ai = "wilsung_ai.ui.widget_app:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

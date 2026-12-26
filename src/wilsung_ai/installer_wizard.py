@@ -7,7 +7,9 @@ if not getattr(_sys, "frozen", False):
         _sys.path.insert(0, _src_root)
 
 import argparse
+import base64
 import os
+import stat
 import shutil
 import subprocess
 import sys
@@ -53,6 +55,8 @@ from wilsung_ai.branding import (
     USER_DATA_FILES,
 )
 from wilsung_ai.i18n import I18nManager
+from wilsung_ai.security import read_ipc_token
+from wilsung_ai.ui.hidpi import build_crisp_window_icon, configure_hidpi_app, load_crisp_pixmap
 
 if sys.platform == "win32":
     import winreg
@@ -79,6 +83,60 @@ APP_SOURCE_FILES = (
     "requirements.txt",
     "config.example.json",
 )
+
+
+MAX_ZIP_FILES = 10_000
+MAX_ZIP_UNCOMPRESSED_BYTES = 500 * 1024 * 1024
+
+
+def encode_powershell_command(script: str) -> str:
+    return base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+
+
+def safe_extract_zip(zip_path: Path, dst_dir: Path) -> int:
+    dst_resolved = dst_dir.resolve()
+    dst_resolved.mkdir(parents=True, exist_ok=True)
+    extracted = 0
+    total_bytes = 0
+
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        infos = zf.infolist()
+        if len(infos) > MAX_ZIP_FILES:
+            raise ValueError("Archive exceeds maximum allowed file count.")
+
+        for info in infos:
+            member_name = info.filename
+            if not member_name or member_name.startswith("/") or member_name.startswith("\\"):
+                raise ValueError(f"Unsafe absolute path in archive: {member_name}")
+            if ":" in member_name:
+                raise ValueError(f"Unsafe drive specifier in archive: {member_name}")
+
+            unix_mode = info.external_attr >> 16
+            if stat.S_ISLNK(unix_mode):
+                raise ValueError(f"Symlink entries are forbidden in archive: {member_name}")
+
+            target_path = (dst_resolved / member_name).resolve()
+            if target_path != dst_resolved and dst_resolved not in target_path.parents:
+                raise ValueError(f"Zip Slip path traversal detected: {member_name}")
+
+            if info.is_dir():
+                target_path.mkdir(parents=True, exist_ok=True)
+                continue
+
+            total_bytes += int(info.file_size)
+            if total_bytes > MAX_ZIP_UNCOMPRESSED_BYTES:
+                raise ValueError("Archive exceeds maximum uncompressed size limit.")
+
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(info, "r") as src_stream, target_path.open("wb") as dst_stream:
+                while True:
+                    chunk = src_stream.read(65536)
+                    if not chunk:
+                        break
+                    dst_stream.write(chunk)
+            extracted += 1
+
+    return extracted
 
 
 def is_frozen_installer() -> bool:
@@ -152,12 +210,30 @@ def get_special_folder(name: str) -> Path:
     return Path(out)
 
 
-def stop_running_widget() -> None:
+def stop_running_widget(target_dir: Optional[Path] = None) -> None:
+    token: Optional[str] = None
+    candidates = []
+    if target_dir is not None:
+        candidates.append(target_dir)
+    reg_dir = get_registered_install_dir()
+    if reg_dir is not None:
+        candidates.append(reg_dir)
+    candidates.append(get_default_install_dir())
+    for cand in candidates:
+        found = read_ipc_token(cand)
+        if found is not None:
+            token = found
+            break
+
+    if token is None:
+        return
+    payload = f"QUIT:{token}".encode("ascii")
+
     for _ in range(3):
         sock = QLocalSocket()
         sock.connectToServer(SINGLE_INSTANCE_SERVER)
         if sock.waitForConnected(200):
-            sock.write(b"QUIT")
+            sock.write(payload)
             sock.flush()
             sock.waitForBytesWritten(200)
             sock.disconnectFromServer()
@@ -172,8 +248,7 @@ def copy_application_files(src_dir: Path, dst_dir: Path) -> bool:
 
     payload_zip = get_embedded_payload_zip()
     if payload_zip is not None:
-        with zipfile.ZipFile(payload_zip, "r") as zf:
-            zf.extractall(dst_resolved)
+        safe_extract_zip(payload_zip, dst_resolved)
         if is_frozen_installer():
             self_exe = Path(sys.executable).resolve()
             target_uninst = dst_resolved / INSTALLER_EXE_NAME
@@ -265,8 +340,9 @@ def schedule_deferred_cleanup(target_dir: Path, wipe_user_data: bool) -> None:
             f"if ((Get-ChildItem -LiteralPath '{escaped}' -Force -ErrorAction SilentlyContinue | Measure-Object).Count -eq 0) "
             f"{{ Remove-Item -LiteralPath '{escaped}' -Force -ErrorAction SilentlyContinue }}"
         )
+    encoded_cmd = encode_powershell_command(cmd)
     subprocess.Popen(
-        ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", cmd],
+        ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", encoded_cmd],
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         close_fds=True,
     )
@@ -290,8 +366,9 @@ def create_windows_shortcut(link_path: Path, target: Path, arguments: str, workd
         f"$Shortcut.Description = '{esc(description)}'; "
         "$Shortcut.Save()"
     )
+    encoded_ps = encode_powershell_command(ps_script)
     subprocess.run(
-        ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_script],
+        ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", encoded_ps],
         check=True,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
@@ -480,11 +557,12 @@ class InstallerWizard(QDialog):
 
         self._start_uninstall = start_uninstall
         self._deferred_cleanup_info: Optional[Tuple[Path, bool]] = None
+        self._closed_event = threading.Event()
 
         self.setFixedWidth(452)
-        ico_file = self.assets_dir / "wilsung_ai.ico"
-        if ico_file.exists():
-            self.setWindowIcon(QIcon(str(ico_file)))
+        win_icon = build_crisp_window_icon(self.assets_dir)
+        if not win_icon.isNull():
+            self.setWindowIcon(win_icon)
 
         self.progress_changed.connect(self._on_progress)
         self.operation_finished.connect(self._on_finished)
@@ -593,13 +671,8 @@ class InstallerWizard(QDialog):
 
         logo_lbl = QLabel()
         logo_file = self.assets_dir / "wilsung_ai_logo.png"
-        if logo_file.exists():
-            pix = QPixmap(str(logo_file)).scaled(
-                58,
-                58,
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
+        pix = load_crisp_pixmap(logo_file, 58, 58, self)
+        if pix is not None:
             logo_lbl.setPixmap(pix)
         hero.addWidget(logo_lbl)
 
@@ -887,17 +960,17 @@ class InstallerWizard(QDialog):
         def worker() -> None:
             try:
                 py_exe, pyw_exe = get_python_executables()
-                self.progress_changed.emit(15, t("wiz_step_stopping"))
-                stop_running_widget()
+                self._emit_progress(15, t("wiz_step_stopping"))
+                stop_running_widget(install_dir)
 
-                self.progress_changed.emit(35, t("wiz_step_copying"))
+                self._emit_progress(35, t("wiz_step_copying"))
                 exe_mode = copy_application_files(self.src_dir, install_dir)
 
                 if install_deps:
-                    self.progress_changed.emit(55, t("wiz_step_deps"))
+                    self._emit_progress(55, t("wiz_step_deps"))
                     install_python_dependencies(py_exe, install_dir / "requirements.txt")
 
-                self.progress_changed.emit(80, t("wiz_step_shortcuts"))
+                self._emit_progress(80, t("wiz_step_shortcuts"))
                 register_windows_installation(
                     install_dir=install_dir,
                     pythonw=pyw_exe,
@@ -907,14 +980,14 @@ class InstallerWizard(QDialog):
                     exe_mode=exe_mode,
                 )
 
-                self.progress_changed.emit(95, t("wiz_step_register"))
+                self._emit_progress(95, t("wiz_step_register"))
                 if launch_after:
                     launch_widget_background(install_dir, pyw_exe, exe_mode=exe_mode)
 
-                self.progress_changed.emit(100, t("wiz_step_done_install"))
-                self.operation_finished.emit(True, t("wiz_step_done_install"), False, str(install_dir), False)
+                self._emit_progress(100, t("wiz_step_done_install"))
+                self._emit_finished(True, t("wiz_step_done_install"), False, str(install_dir), False)
             except Exception as exc:
-                self.operation_finished.emit(False, t("wiz_error", err=str(exc)), False, "", False)
+                self._emit_finished(False, t("wiz_error", err=str(exc)), False, "", False)
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -929,25 +1002,39 @@ class InstallerWizard(QDialog):
 
         def worker() -> None:
             try:
-                self.progress_changed.emit(20, t("wiz_step_stopping"))
-                stop_running_widget()
+                self._emit_progress(20, t("wiz_step_stopping"))
+                stop_running_widget(target_dir)
 
-                self.progress_changed.emit(50, t("wiz_step_removing_reg"))
+                self._emit_progress(50, t("wiz_step_removing_reg"))
                 unregister_windows_installation()
 
-                self.progress_changed.emit(80, t("wiz_step_removing_files"))
+                self._emit_progress(80, t("wiz_step_removing_files"))
                 _, needs_deferred = remove_application_files(target_dir, wipe_user_data=wipe_data)
 
-                self.progress_changed.emit(100, t("wiz_step_done_uninstall"))
+                self._emit_progress(100, t("wiz_step_done_uninstall"))
                 if wipe_data:
                     msg = t("wiz_step_done_uninstall")
                 else:
                     msg = t("wiz_step_done_uninstall_kept", path=str(target_dir))
-                self.operation_finished.emit(True, msg, needs_deferred, str(target_dir), wipe_data)
+                self._emit_finished(True, msg, needs_deferred, str(target_dir), wipe_data)
             except Exception as exc:
-                self.operation_finished.emit(False, t("wiz_error", err=str(exc)), False, "", False)
+                self._emit_finished(False, t("wiz_error", err=str(exc)), False, "", False)
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def _emit_progress(self, value: int, message: str) -> None:
+        if not self._closed_event.is_set():
+            try:
+                self.progress_changed.emit(value, message)
+            except RuntimeError:
+                return
+
+    def _emit_finished(self, ok: bool, message: str, needs_deferred: bool, target_path: str, wipe_data: bool) -> None:
+        if not self._closed_event.is_set():
+            try:
+                self.operation_finished.emit(ok, message, needs_deferred, target_path, wipe_data)
+            except RuntimeError:
+                return
 
     def _on_progress(self, value: int, message: str) -> None:
         self.progress_bar.setValue(value)
@@ -966,6 +1053,10 @@ class InstallerWizard(QDialog):
             self._deferred_cleanup_info = (Path(target_path), wipe_data)
         self.stack.setCurrentWidget(self.page_done)
 
+    def closeEvent(self, event) -> None:
+        self._closed_event.set()
+        super().closeEvent(event)
+
     def _on_finish_clicked(self) -> None:
         if self._deferred_cleanup_info is not None:
             path, wipe = self._deferred_cleanup_info
@@ -978,6 +1069,7 @@ def main() -> None:
     parser.add_argument("--uninstall", action="store_true")
     args = parser.parse_args()
 
+    configure_hidpi_app()
     app = QApplication(sys.argv)
     wiz = InstallerWizard(start_uninstall=args.uninstall)
     wiz.show()

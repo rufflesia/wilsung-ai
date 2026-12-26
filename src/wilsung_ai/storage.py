@@ -1,3 +1,4 @@
+import contextlib
 import csv
 import json
 import logging
@@ -9,19 +10,41 @@ import time
 import uuid
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
+
+from wilsung_ai.security import (
+    SecretBox,
+    sanitize_user_note,
+    set_owner_only_permissions,
+    write_restricted_bytes,
+)
 
 logger = logging.getLogger(__name__)
 
 RETROACTIVE_LIMIT_HOURS = 24
 PLAN_TIMEOUT_HOURS = 3
+SCHEMA_VERSION = 2
+MAX_CSV_BYTES = 25 * 1024 * 1024
+MAX_CSV_ROWS = 250_000
+MAX_QUERY_READINGS = 50_000
+MAX_QUERY_EVENTS = 10_000
 
 
 class AtomicJsonStore:
-    def __init__(self, file_path: Path, retention_days: int = 365):
+    def __init__(
+        self,
+        file_path: Path,
+        retention_days: int = 365,
+        secret_box: Optional[SecretBox] = None,
+    ):
         self.file_path = Path(file_path)
         self.backup_path = Path(f"{file_path}.bak")
         self.retention_days = retention_days
+        if secret_box is None:
+            self.secret_box = SecretBox(self.file_path.parent / "wilsung_ai.key")
+        else:
+            self.secret_box = secret_box
+        self._aad = f"store:{self.file_path.name}"
         self._lock = threading.RLock()
         self._data: Dict[str, List[Dict[str, Any]]] = {}
         self._load_initial()
@@ -35,17 +58,23 @@ class AtomicJsonStore:
                 return False
         return True
 
-    def _read_json_file(self, path: Path) -> Optional[Dict[str, List[Dict[str, Any]]]]:
+    def _read_json_file(self, path: Path) -> Tuple[Optional[Dict[str, List[Dict[str, Any]]]], bool]:
         if not path.exists() or path.stat().st_size == 0:
-            return None
+            return None, False
         try:
-            with path.open("r", encoding="utf-8") as f:
-                loaded = json.load(f)
+            raw_bytes = path.read_bytes()
+            was_plaintext = False
+            if self.secret_box.is_encrypted_blob(raw_bytes):
+                plain_bytes = self.secret_box.decrypt_bytes(raw_bytes, aad=self._aad)
+                loaded = json.loads(plain_bytes.decode("utf-8"))
+            else:
+                loaded = json.loads(raw_bytes.decode("utf-8"))
+                was_plaintext = True
             if self._validate_structure(loaded):
-                return loaded
-            return None
-        except (json.JSONDecodeError, OSError):
-            return None
+                return loaded, was_plaintext
+            return None, False
+        except (json.JSONDecodeError, OSError, ValueError):
+            return None, False
 
     def _quarantine_corrupted_file(self) -> None:
         if not self.file_path.exists():
@@ -55,13 +84,14 @@ class AtomicJsonStore:
         quarantine_path = self.file_path.with_name(quarantine_name)
         try:
             shutil.copy2(self.file_path, quarantine_path)
+            set_owner_only_permissions(quarantine_path)
         except OSError:
             pass
 
     def _load_initial(self) -> None:
         with self._lock:
             if not self.file_path.exists():
-                backup_data = self._read_json_file(self.backup_path)
+                backup_data, _ = self._read_json_file(self.backup_path)
                 if backup_data is not None:
                     self._data = backup_data
                     self._prune_old_entries()
@@ -70,15 +100,16 @@ class AtomicJsonStore:
                     self._data = {}
                 return
 
-            loaded = self._read_json_file(self.file_path)
+            loaded, was_plaintext = self._read_json_file(self.file_path)
             if loaded is not None:
                 self._data = loaded
-                if self._prune_old_entries():
-                    self._save_locked()
+                pruned = self._prune_old_entries()
+                if pruned or was_plaintext:
+                    self._save_locked(create_backup=not was_plaintext)
                 return
 
             self._quarantine_corrupted_file()
-            backup_data = self._read_json_file(self.backup_path)
+            backup_data, _ = self._read_json_file(self.backup_path)
             if backup_data is not None:
                 self._data = backup_data
                 self._prune_old_entries()
@@ -104,6 +135,7 @@ class AtomicJsonStore:
         for attempt in range(retries):
             try:
                 os.replace(src, dst)
+                set_owner_only_permissions(dst)
                 return
             except PermissionError:
                 if attempt == retries - 1:
@@ -113,7 +145,8 @@ class AtomicJsonStore:
     def _save_locked(self, create_backup: bool = True) -> None:
         self.file_path.parent.mkdir(parents=True, exist_ok=True)
         sorted_data = dict(sorted(self._data.items()))
-        serialized = json.dumps(sorted_data, ensure_ascii=False, indent=2)
+        plain_bytes = json.dumps(sorted_data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        encrypted_bytes = self.secret_box.encrypt_bytes(plain_bytes, aad=self._aad)
 
         if create_backup and self.file_path.exists():
             bak_tmp = self.backup_path.with_suffix(".bak.tmp")
@@ -124,17 +157,7 @@ class AtomicJsonStore:
                 if bak_tmp.exists():
                     bak_tmp.unlink(missing_ok=True)
 
-        tmp_path = self.file_path.with_suffix(".json.tmp")
-        try:
-            with tmp_path.open("w", encoding="utf-8") as f:
-                f.write(serialized)
-                f.flush()
-                os.fsync(f.fileno())
-            self._atomic_replace(tmp_path, self.file_path)
-        except Exception:
-            if tmp_path.exists():
-                tmp_path.unlink(missing_ok=True)
-            raise
+        write_restricted_bytes(self.file_path, encrypted_bytes)
 
 
 class GlucoseStorage(AtomicJsonStore):
@@ -144,22 +167,44 @@ class GlucoseStorage(AtomicJsonStore):
         events_file_path: str = "events_history.json",
         db_file_path: str = "glucose_monitor.db",
         retention_days: int = 365,
+        secret_box: Optional[SecretBox] = None,
     ):
-        super().__init__(Path(file_path), retention_days=retention_days)
-        self.events_store = AtomicJsonStore(Path(events_file_path), retention_days=retention_days)
+        base_dir = Path(file_path).resolve().parent
+        if secret_box is None:
+            resolved_box = SecretBox(base_dir / "wilsung_ai.key")
+        else:
+            resolved_box = secret_box
+
+        super().__init__(Path(file_path), retention_days=retention_days, secret_box=resolved_box)
+        self.events_store = AtomicJsonStore(
+            Path(events_file_path),
+            retention_days=retention_days,
+            secret_box=resolved_box,
+        )
         self.db_path = Path(db_file_path)
         self._init_sqlite()
         self._hydrate_sqlite_from_json()
 
-    def _connect_db(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path))
+    @contextlib.contextmanager
+    def _db_session(self) -> Iterator[sqlite3.Connection]:
+        conn = sqlite3.connect(str(self.db_path), timeout=10.0)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL;")
-        return conn
+        try:
+            conn.execute("PRAGMA journal_mode=WAL;")
+            conn.execute("PRAGMA synchronous=NORMAL;")
+            conn.execute("PRAGMA busy_timeout=5000;")
+            conn.execute("PRAGMA foreign_keys=ON;")
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
 
     def _init_sqlite(self) -> None:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        with self._connect_db() as conn:
+        with self._db_session() as conn:
             conn.executescript(
                 '''
                 CREATE TABLE IF NOT EXISTS readings (
@@ -192,10 +237,45 @@ class GlucoseStorage(AtomicJsonStore):
                     note TEXT DEFAULT ''
                 );
 
+                CREATE TABLE IF NOT EXISTS daily_context (
+                    date_key TEXT PRIMARY KEY,
+                    sleep_hours REAL DEFAULT 7.5,
+                    sleep_quality INTEGER DEFAULT 3,
+                    stress_level INTEGER DEFAULT 1,
+                    updated_epoch INTEGER NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS ml_predictions (
+                    id TEXT PRIMARY KEY,
+                    created_epoch INTEGER NOT NULL,
+                    target_epoch INTEGER NOT NULL,
+                    horizon_min INTEGER NOT NULL,
+                    model_version TEXT NOT NULL,
+                    p10 REAL NOT NULL,
+                    p50 REAL NOT NULL,
+                    p90 REAL NOT NULL,
+                    hypo_prob REAL NOT NULL,
+                    quality_score REAL DEFAULT 1.0,
+                    actual_value INTEGER
+                );
+
+                CREATE TABLE IF NOT EXISTS sensor_sessions (
+                    session_id TEXT PRIMARY KEY,
+                    started_epoch INTEGER NOT NULL,
+                    ended_epoch INTEGER,
+                    mean_quality REAL DEFAULT 1.0,
+                    note TEXT DEFAULT ''
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_readings_date ON readings(date_key);
                 CREATE INDEX IF NOT EXISTS idx_events_epoch ON events(event_epoch);
+                CREATE INDEX IF NOT EXISTS idx_events_status_epoch ON events(status, event_epoch);
                 CREATE INDEX IF NOT EXISTS idx_events_external ON events(source, external_id);
+                CREATE INDEX IF NOT EXISTS idx_ml_pred_target ON ml_predictions(target_epoch);
                 '''
             )
+            conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION};")
+        set_owner_only_permissions(self.db_path)
 
     def _hydrate_sqlite_from_json(self) -> None:
         with self._lock:
@@ -220,7 +300,7 @@ class GlucoseStorage(AtomicJsonStore):
                         )
                     )
             if rows:
-                with self._connect_db() as conn:
+                with self._db_session() as conn:
                     conn.executemany(
                         '''
                         INSERT OR IGNORE INTO readings (
@@ -232,6 +312,25 @@ class GlucoseStorage(AtomicJsonStore):
                         rows,
                     )
 
+    def _encrypt_note(self, note: str) -> str:
+        clean = sanitize_user_note(note)
+        if not clean:
+            return ""
+        return self.secret_box.encrypt_field(clean, "sqlite:events.note")
+
+    def _decrypt_note(self, stored: str) -> str:
+        if not stored:
+            return ""
+        try:
+            return self.secret_box.decrypt_field(stored, "sqlite:events.note")
+        except Exception:
+            return ""
+
+    def _hydrate_event_row(self, row: sqlite3.Row) -> Dict[str, Any]:
+        item = dict(row)
+        item["note"] = self._decrypt_note(str(item.get("note", "")))
+        return item
+
     def upsert_readings(self, readings: List[Dict[str, Any]]) -> int:
         if not readings:
             return 0
@@ -239,41 +338,54 @@ class GlucoseStorage(AtomicJsonStore):
         with self._lock:
             added_count = 0
             cutoff_date = datetime.now().date() - timedelta(days=self.retention_days)
-            touched_dates = set()
+            touched_dates: Set[str] = set()
+            day_epoch_cache: Dict[str, Set[int]] = {}
             sql_rows: List[Tuple[Any, ...]] = []
 
             for item in readings:
                 date_key = item.get("date")
                 epoch = item.get("epoch")
-                if not date_key or epoch is None:
+                raw_val = item.get("value")
+                if not date_key or epoch is None or raw_val is None:
                     continue
                 try:
-                    item_date = datetime.strptime(date_key, "%Y-%m-%d").date()
-                except ValueError:
+                    item_date = datetime.strptime(str(date_key), "%Y-%m-%d").date()
+                    ep_int = int(epoch)
+                    val_int = int(raw_val)
+                except (ValueError, TypeError):
                     continue
                 if item_date < cutoff_date:
                     continue
+                if val_int < 20 or val_int > 600:
+                    continue
 
-                day_list = self._data.setdefault(date_key, [])
-                existing_epochs = set()
-                for entry in day_list:
-                    existing_epochs.add(entry.get("epoch"))
+                if date_key not in day_epoch_cache:
+                    existing_list = self._data.setdefault(date_key, [])
+                    ep_set: Set[int] = set()
+                    for existing_entry in existing_list:
+                        existing_ep = existing_entry.get("epoch")
+                        if existing_ep is not None:
+                            ep_set.add(int(existing_ep))
+                    day_epoch_cache[date_key] = ep_set
 
-                if epoch not in existing_epochs:
-                    entry = {}
+                if ep_int not in day_epoch_cache[date_key]:
+                    entry: Dict[str, Any] = {}
                     for k, v in item.items():
                         if k != "date":
                             entry[k] = v
-                    day_list.append(entry)
+                    entry["epoch"] = ep_int
+                    entry["value"] = val_int
+                    self._data[date_key].append(entry)
+                    day_epoch_cache[date_key].add(ep_int)
                     touched_dates.add(date_key)
                     added_count += 1
                     sql_rows.append(
                         (
-                            int(epoch),
+                            ep_int,
                             date_key,
                             str(entry.get("timestamp", "")),
-                            int(entry.get("value", 0)),
-                            float(entry.get("mmol_l", 0.0)),
+                            val_int,
+                            float(entry.get("mmol_l", round(val_int / 18.0182, 1))),
                             int(entry.get("trend", 0)),
                             str(entry.get("trend_description", "")),
                             str(entry.get("trend_arrow", "")),
@@ -282,7 +394,7 @@ class GlucoseStorage(AtomicJsonStore):
                     )
 
             for date_key in touched_dates:
-                self._data[date_key].sort(key=lambda x: x.get("epoch", 0))
+                self._data[date_key].sort(key=lambda x: int(x.get("epoch", 0)))
 
             pruned = self._prune_old_entries()
 
@@ -290,7 +402,7 @@ class GlucoseStorage(AtomicJsonStore):
                 self._save_locked()
 
             if sql_rows:
-                with self._connect_db() as conn:
+                with self._db_session() as conn:
                     conn.executemany(
                         '''
                         INSERT OR IGNORE INTO readings (
@@ -314,7 +426,7 @@ class GlucoseStorage(AtomicJsonStore):
                     return latest
             return None
 
-    def get_recent_readings(self, hours: int = 24) -> List[Dict[str, Any]]:
+    def get_recent_readings(self, hours: int = 24, max_points: int = MAX_QUERY_READINGS) -> List[Dict[str, Any]]:
         with self._lock:
             cutoff_epoch = int((datetime.now() - timedelta(hours=hours)).timestamp())
             days_to_check = (hours // 24) + 2
@@ -325,21 +437,23 @@ class GlucoseStorage(AtomicJsonStore):
                 if date_key < min_date_str:
                     continue
                 for entry in self._data[date_key]:
-                    if entry.get("epoch", 0) >= cutoff_epoch:
+                    if int(entry.get("epoch", 0)) >= cutoff_epoch:
                         item = dict(entry)
                         item["date"] = date_key
                         results.append(item)
 
-            results.sort(key=lambda x: x.get("epoch", 0))
+            results.sort(key=lambda x: int(x.get("epoch", 0)))
+            if len(results) > max_points:
+                return results[-max_points:]
             return results
 
     def _sync_events_json(self) -> None:
         with self.events_store._lock:
-            with self._connect_db() as conn:
+            with self._db_session() as conn:
                 rows = conn.execute("SELECT * FROM events ORDER BY event_epoch ASC").fetchall()
             grouped: Dict[str, List[Dict[str, Any]]] = {}
             for r in rows:
-                item = dict(r)
+                item = self._hydrate_event_row(r)
                 date_key = datetime.fromtimestamp(int(item["event_epoch"])).strftime("%Y-%m-%d")
                 grouped.setdefault(date_key, []).append(item)
             self.events_store._data = grouped
@@ -350,7 +464,7 @@ class GlucoseStorage(AtomicJsonStore):
         if now_epoch is None:
             now_epoch = int(time.time())
         with self._lock:
-            with self._connect_db() as conn:
+            with self._db_session() as conn:
                 cur_await = conn.execute(
                     '''
                     UPDATE events
@@ -376,6 +490,24 @@ class GlucoseStorage(AtomicJsonStore):
                 self._sync_events_json()
             return {"awaiting": int(cur_await.rowcount), "expired": int(cur_exp.rowcount)}
 
+    @staticmethod
+    def _validate_event_bounds(event_type: str, value: float) -> float:
+        kind = event_type.strip().lower()
+        val = float(value)
+        if val <= 0.0:
+            raise ValueError("Event value must be positive.")
+        if kind == "carb" and val > 500.0:
+            raise ValueError("Carb value exceeds physiological limit (500 g).")
+        if kind == "insulin" and val > 200.0:
+            raise ValueError("Insulin dose exceeds safety limit (200 U).")
+        if kind == "exercise" and val > 1440.0:
+            raise ValueError("Exercise duration exceeds 24h limit.")
+        if kind == "bgm" and (val < 20.0 or val > 600.0):
+            raise ValueError("Blood glucose value must be between 20 and 600 mg/dL.")
+        if kind == "health" and val > 24.0:
+            raise ValueError("Health/sleep duration exceeds 24h limit.")
+        return val
+
     def add_manual_event(
         self,
         event_type: str,
@@ -388,6 +520,8 @@ class GlucoseStorage(AtomicJsonStore):
         timeout_hours: float = PLAN_TIMEOUT_HOURS,
         note: str = "",
     ) -> Dict[str, Any]:
+        kind = event_type.strip().lower()
+        validated_val = self._validate_event_bounds(kind, value)
         now_epoch = int(time.time())
         target_epoch = int(now_epoch + offset_hours * 3600)
 
@@ -395,33 +529,37 @@ class GlucoseStorage(AtomicJsonStore):
             raise ValueError(f"Retroactive limit is {RETROACTIVE_LIMIT_HOURS}h.")
 
         if target_epoch > now_epoch + 60:
+            if kind == "bgm":
+                raise ValueError("Fingerstick BGM readings cannot be scheduled in the future.")
             status = "PLANNED"
             deadline: Optional[int] = int(target_epoch + timeout_hours * 3600)
         else:
             status = "CONFIRMED"
             deadline = None
 
+        clean_note = sanitize_user_note(note)
+        enc_note = self._encrypt_note(clean_note)
         ev_id = uuid.uuid4().hex[:10]
         record = {
             "id": ev_id,
             "external_id": "",
-            "event_type": event_type,
-            "subtype": subtype,
-            "value": float(value),
+            "event_type": kind,
+            "subtype": subtype.strip().lower(),
+            "value": validated_val,
             "unit": unit,
-            "duration_min": float(duration_min),
-            "intensity": intensity,
+            "duration_min": max(0.0, float(duration_min)),
+            "intensity": intensity.strip().lower(),
             "event_epoch": target_epoch,
             "created_epoch": now_epoch,
             "updated_epoch": now_epoch,
             "status": status,
             "confirm_deadline_epoch": deadline,
             "source": "manual",
-            "note": note,
+            "note": clean_note,
         }
 
         with self._lock:
-            with self._connect_db() as conn:
+            with self._db_session() as conn:
                 conn.execute(
                     '''
                     INSERT INTO events (
@@ -446,7 +584,7 @@ class GlucoseStorage(AtomicJsonStore):
                         record["status"],
                         record["confirm_deadline_epoch"],
                         record["source"],
-                        record["note"],
+                        enc_note,
                     ),
                 )
             self._sync_events_json()
@@ -460,7 +598,7 @@ class GlucoseStorage(AtomicJsonStore):
         added = 0
 
         with self._lock:
-            with self._connect_db() as conn:
+            with self._db_session() as conn:
                 for ev in api_events:
                     ext_id = str(ev.get("external_id", "")).strip()
                     source = str(ev.get("source", "dexcom_v3"))
@@ -483,6 +621,7 @@ class GlucoseStorage(AtomicJsonStore):
                         continue
 
                     ev_id = f"ext_{uuid.uuid4().hex[:8]}"
+                    enc_note = self._encrypt_note(str(ev.get("note", "")))
                     conn.execute(
                         '''
                         INSERT INTO events (
@@ -507,7 +646,7 @@ class GlucoseStorage(AtomicJsonStore):
                             str(ev.get("status", "CONFIRMED")),
                             None,
                             source,
-                            str(ev.get("note", "")),
+                            enc_note,
                         ),
                     )
                     added += 1
@@ -536,13 +675,21 @@ class GlucoseStorage(AtomicJsonStore):
         path = Path(csv_path)
         if not path.exists():
             raise FileNotFoundError(str(path))
+        file_size = path.stat().st_size
+        if file_size > MAX_CSV_BYTES:
+            raise ValueError(f"CSV file exceeds {MAX_CSV_BYTES // (1024 * 1024)} MB safety limit.")
 
         readings: List[Dict[str, Any]] = []
         events: List[Dict[str, Any]] = []
+        row_count = 0
 
         with path.open("r", encoding="utf-8-sig", newline="") as f:
             reader = csv.DictReader(f)
             for row in reader:
+                row_count += 1
+                if row_count > MAX_CSV_ROWS:
+                    raise ValueError(f"CSV row count exceeds {MAX_CSV_ROWS} safety limit.")
+
                 norm: Dict[str, str] = {}
                 for k, v in row.items():
                     if k is None:
@@ -592,7 +739,7 @@ class GlucoseStorage(AtomicJsonStore):
                             g_val = int(round(float(g_raw.replace(",", "."))))
                         except ValueError:
                             g_val = None
-                    if g_val is not None:
+                    if g_val is not None and 20 <= g_val <= 600:
                         readings.append(
                             {
                                 "date": dt.strftime("%Y-%m-%d"),
@@ -616,7 +763,7 @@ class GlucoseStorage(AtomicJsonStore):
                         grams = float(c_raw.replace(",", "."))
                     except ValueError:
                         grams = 0.0
-                    if grams > 0:
+                    if 0.0 < grams <= 500.0:
                         events.append(
                             {
                                 "external_id": f"clarity_carb_{ep}_{grams}",
@@ -642,7 +789,7 @@ class GlucoseStorage(AtomicJsonStore):
                         units = float(i_raw.replace(",", "."))
                     except ValueError:
                         units = 0.0
-                    if units > 0:
+                    if 0.0 < units <= 200.0:
                         kind = "bolus"
                         if "long" in subtype or "basal" in subtype or "uzun" in subtype:
                             kind = "basal"
@@ -675,26 +822,27 @@ class GlucoseStorage(AtomicJsonStore):
                                 duration = int(parts[0]) * 60 + int(parts[1]) + int(parts[2]) / 60.0
                             except ValueError:
                                 duration = 30.0
-                    intensity = "medium"
-                    if "light" in subtype or "hafif" in subtype:
-                        intensity = "low"
-                    elif "heavy" in subtype or "yoğun" in subtype:
-                        intensity = "high"
-                    events.append(
-                        {
-                            "external_id": f"clarity_ex_{ep}_{duration}",
-                            "event_type": "exercise",
-                            "subtype": "cardio",
-                            "value": duration,
-                            "unit": "min",
-                            "duration_min": duration,
-                            "intensity": intensity,
-                            "event_epoch": ep,
-                            "status": "CONFIRMED",
-                            "source": "clarity_csv",
-                            "note": "Clarity CSV",
-                        }
-                    )
+                    if 0.0 < duration <= 1440.0:
+                        intensity = "medium"
+                        if "light" in subtype or "hafif" in subtype:
+                            intensity = "low"
+                        elif "heavy" in subtype or "yoğun" in subtype:
+                            intensity = "high"
+                        events.append(
+                            {
+                                "external_id": f"clarity_ex_{ep}_{duration}",
+                                "event_type": "exercise",
+                                "subtype": "cardio",
+                                "value": duration,
+                                "unit": "min",
+                                "duration_min": duration,
+                                "intensity": intensity,
+                                "event_epoch": ep,
+                                "status": "CONFIRMED",
+                                "source": "clarity_csv",
+                                "note": "Clarity CSV",
+                            }
+                        )
 
         added_r = self.upsert_readings(readings)
         added_e = self.upsert_api_events(events)
@@ -704,7 +852,7 @@ class GlucoseStorage(AtomicJsonStore):
         now_epoch = int(time.time())
         self.refresh_plan_statuses(now_epoch)
         with self._lock:
-            with self._connect_db() as conn:
+            with self._db_session() as conn:
                 row = conn.execute("SELECT * FROM events WHERE id = ?", (plan_id,)).fetchone()
                 if row is None:
                     return False
@@ -728,7 +876,7 @@ class GlucoseStorage(AtomicJsonStore):
     def cancel_plan(self, plan_id: str) -> bool:
         now_epoch = int(time.time())
         with self._lock:
-            with self._connect_db() as conn:
+            with self._db_session() as conn:
                 cur = conn.execute(
                     "UPDATE events SET status = 'CANCELLED', updated_epoch = ? WHERE id = ?",
                     (now_epoch, plan_id),
@@ -738,28 +886,34 @@ class GlucoseStorage(AtomicJsonStore):
                 self._sync_events_json()
             return ok
 
-    def get_recent_events(self, hours: int = 24, include_future_hours: int = 12) -> List[Dict[str, Any]]:
+    def get_recent_events(
+        self,
+        hours: int = 24,
+        include_future_hours: int = 12,
+        max_events: int = MAX_QUERY_EVENTS,
+    ) -> List[Dict[str, Any]]:
         self.refresh_plan_statuses()
         now_epoch = int(time.time())
         min_epoch = now_epoch - int(hours * 3600)
         max_epoch = now_epoch + int(include_future_hours * 3600)
         with self._lock:
-            with self._connect_db() as conn:
+            with self._db_session() as conn:
                 rows = conn.execute(
                     '''
                     SELECT * FROM events
                     WHERE event_epoch >= ? AND event_epoch <= ?
                       AND status IN ('CONFIRMED', 'PLANNED', 'AWAITING_CONFIRMATION')
                     ORDER BY event_epoch ASC
+                    LIMIT ?
                     ''',
-                    (min_epoch, max_epoch),
+                    (min_epoch, max_epoch, int(max_events)),
                 ).fetchall()
-                return [dict(r) for r in rows]
+                return [self._hydrate_event_row(r) for r in rows]
 
     def get_pending_plans(self) -> List[Dict[str, Any]]:
         self.refresh_plan_statuses()
         with self._lock:
-            with self._connect_db() as conn:
+            with self._db_session() as conn:
                 rows = conn.execute(
                     '''
                     SELECT * FROM events
@@ -768,4 +922,39 @@ class GlucoseStorage(AtomicJsonStore):
                     LIMIT 20
                     '''
                 ).fetchall()
-                return [dict(r) for r in rows]
+                return [self._hydrate_event_row(r) for r in rows]
+
+    def set_daily_context(
+        self,
+        sleep_hours: float,
+        sleep_quality: int = 3,
+        stress_level: int = 1,
+        date_key: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        if date_key is None:
+            date_key = datetime.now().strftime("%Y-%m-%d")
+        now_epoch = int(time.time())
+        sh = max(0.0, min(24.0, float(sleep_hours)))
+        sq = max(1, min(5, int(sleep_quality)))
+        sl = max(1, min(5, int(stress_level)))
+        with self._lock:
+            with self._db_session() as conn:
+                conn.execute(
+                    '''
+                    INSERT INTO daily_context (date_key, sleep_hours, sleep_quality, stress_level, updated_epoch)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(date_key) DO UPDATE SET
+                        sleep_hours = excluded.sleep_hours,
+                        sleep_quality = excluded.sleep_quality,
+                        stress_level = excluded.stress_level,
+                        updated_epoch = excluded.updated_epoch
+                    ''',
+                    (date_key, sh, sq, sl, now_epoch),
+                )
+        return {
+            "date_key": date_key,
+            "sleep_hours": sh,
+            "sleep_quality": sq,
+            "stress_level": sl,
+            "updated_epoch": now_epoch,
+        }

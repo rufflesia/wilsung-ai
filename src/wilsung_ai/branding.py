@@ -1,7 +1,8 @@
 APP_NAME = "Wilsung AI"
 APP_TAGLINE = "Your AI-Powered Glucose Assistant & Desktop Widget"
 APP_COMPATIBILITY = "Compatible with Dexcom G7 / ONE+"
-APP_VERSION = "0.0.1"
+APP_VERSION = "0.1.0"
+APP_RELEASE_CODENAME = "More Security"
 APP_PUBLISHER = "Wilsung AI"
 APP_DIR_NAME = "WilsungAI"
 APP_EXE_NAME = "WilsungAI.exe"
@@ -9,9 +10,9 @@ INSTALLER_EXE_NAME = "WilsungAI-Installer.exe"
 LINUX_BIN_NAME = "WilsungAI"
 LINUX_DESKTOP_ID = "wilsung-ai.desktop"
 
-APP_USER_MODEL_ID = "WilsungAI.GlucoseAssistant.Widget.001"
-SINGLE_INSTANCE_MUTEX = "Local\\WilsungAI_GlucoseWidget_Mutex_v001"
-SINGLE_INSTANCE_SERVER = "WilsungAI_GlucoseWidget_Pipe_v001"
+APP_USER_MODEL_ID = "WilsungAI.GlucoseAssistant.Widget.010"
+SINGLE_INSTANCE_MUTEX = "Local\\WilsungAI_GlucoseWidget_Mutex_v010"
+SINGLE_INSTANCE_SERVER = "WilsungAI_GlucoseWidget_Pipe_v010"
 
 AUTOSTART_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
 AUTOSTART_APP_NAME = "WilsungAI"
@@ -33,6 +34,8 @@ BRAND_TEXT_MUTED = "#7D91AD"
 USER_DATA_FILES = (
     "config.json",
     "widget_state.json",
+    "wilsung_ai.key",
+    ".ipc_token",
     "glucose_history.json",
     "glucose_history.json.bak",
     "events_history.json",
