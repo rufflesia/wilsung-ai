@@ -1,3 +1,5 @@
+import ctypes
+import sys
 from pathlib import Path
 from typing import Optional
 
@@ -96,3 +98,41 @@ def build_crisp_window_icon(assets_dir: Path) -> QIcon:
     if ico_file.exists():
         return QIcon(str(ico_file))
     return QIcon()
+
+
+def set_window_click_through(widget: QWidget, enabled: bool) -> bool:
+    if sys.platform == "win32":
+        try:
+            hwnd = int(widget.winId())
+            user32 = ctypes.windll.user32
+            gwl_exstyle = -20
+            ws_ex_transparent = 0x00000020
+            ws_ex_layered = 0x00080000
+            if hasattr(user32, "GetWindowLongPtrW"):
+                get_fn = user32.GetWindowLongPtrW
+                set_fn = user32.SetWindowLongPtrW
+                get_fn.argtypes = [ctypes.c_void_p, ctypes.c_int]
+                get_fn.restype = ctypes.c_ssize_t
+                set_fn.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_ssize_t]
+                set_fn.restype = ctypes.c_ssize_t
+            else:
+                get_fn = user32.GetWindowLongW
+                set_fn = user32.SetWindowLongW
+            style = int(get_fn(hwnd, gwl_exstyle))
+            if enabled:
+                new_style = style | ws_ex_layered | ws_ex_transparent
+            else:
+                new_style = (style | ws_ex_layered) & ~ws_ex_transparent
+            set_fn(hwnd, gwl_exstyle, new_style)
+            return True
+        except Exception:
+            return False
+
+    try:
+        was_visible = widget.isVisible()
+        widget.setWindowFlag(Qt.WindowType.WindowTransparentForInput, bool(enabled))
+        if was_visible:
+            widget.show()
+        return True
+    except Exception:
+        return False

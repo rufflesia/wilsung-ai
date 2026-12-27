@@ -10,13 +10,24 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v0.1.0%20More%20Security-FDBA12?style=for-the-badge&labelColor=0B172A" alt="Version v0.1.0 More Security" />
+  <img src="https://img.shields.io/badge/version-v0.2.0%20Smart%20Notch-FDBA12?style=for-the-badge&labelColor=0B172A" alt="Version v0.2.0 Smart Notch & Ghost UX" />
   <img src="https://img.shields.io/badge/license-GPL--3.0-38BDF8?style=for-the-badge&labelColor=0B172A" alt="License GPL-3.0" />
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-FDBA12?style=for-the-badge&labelColor=0B172A" alt="Platform Windows and Linux" />
   <img src="https://img.shields.io/badge/encryption-AES--256--GCM-30D158?style=for-the-badge&labelColor=0B172A" alt="Encryption AES-256-GCM" />
 </p>
 
 > **Notice:** Wilsung AI is an independent, unofficial open-source project and is **not affiliated with or endorsed by Dexcom, Inc.** It is **not a medical device** — never make insulin dosing or treatment decisions based solely on this software. See [THIRDPARTY.md](THIRDPARTY.md) for full trademark and medical notices.
+
+---
+
+## What's New in `v0.2.0` — *Smart Notch & Ghost UX*
+
+- **Edge-Docked Dynamic Notch (Number-Only Mode):** Drag the compact widget to the **top**, **left**, or **right** screen edge to snap it flush into a hardware-style notch. On the left and right edges, the notch automatically turns vertical with crisp **90°-rotated typography**.
+- **Edge-Constrained Sliding & Pull-to-Undock:** Hold and slide a docked notch freely along its edge (left/right at the top, up/down on the sides). Pull inward toward the center of the screen to pop smoothly back into floating mode.
+- **Inward Directional Pulse Waves:** When docked as a notch, incoming glucose waves radiate strictly **into the screen** (downward from the top, leftward from the right, rightward from the left) — **Yellow** in target range (`70–180 mg/dL`) and **Red** out of range.
+- **Hover Click-Through Ghost Mode:** Rest your cursor over the floating widget without clicking (`1.0s`) and it gently fades to a faint ghost outline while letting clicks pass straight through to windows behind it (native `WS_EX_TRANSPARENT` on Windows, zero flicker). Move the cursor away to restore automatically.
+- **Notch Auto-Dodge:** Hover over a docked notch without clicking (`0.85s`) and it moves out of your way — **right ↔ left exact opposite**, or **top → right-middle** — then returns automatically once your cursor leaves the original spot.
+- **Range Selector & Taskbar Label Polish:** Switched the `1h / 3h / 6h / 12h / 24h` track to exclusive `QButtonGroup` (`:checked`) with `NoFocus` to eliminate yellow outline artifacts, auto-fitted the live taskbar badge, and tightened the taskbar label (`118 ↗ mg/dL`) so it fits cleanly without truncation.
 
 ---
 
@@ -59,20 +70,20 @@ Pre-built **Windows** and **Linux** installers are built automatically by **GitH
 
 ### Windows
 Download from [**GitHub Releases**](../../releases):
-- **`WilsungAI-v0.1.0-Windows-Installer.exe`** — Custom Wilsung AI GUI Installer & Uninstaller (`%LOCALAPPDATA%\WilsungAI`, no admin rights needed).
-- **`WilsungAI-v0.1.0-Windows-Setup.exe`** — Native Windows Inno Setup wizard.
-- **`WilsungAI-v0.1.0-Windows-Portable.zip`** — Standalone portable `.exe` bundle.
+- **`WilsungAI-v0.2.0-Windows-Installer.exe`** — Custom Wilsung AI GUI Installer & Uninstaller (`%LOCALAPPDATA%\WilsungAI`, no admin rights needed).
+- **`WilsungAI-v0.2.0-Windows-Setup.exe`** — Native Windows Inno Setup wizard.
+- **`WilsungAI-v0.2.0-Windows-Portable.zip`** — Standalone portable `.exe` bundle.
 
 ### Linux (Ubuntu / Debian & x86_64)
 - **Debian / Ubuntu (`.deb`):**
   ```bash
-  sudo apt install ./WilsungAI-v0.1.0-Linux-amd64.deb
+  sudo apt install ./WilsungAI-v0.2.0-Linux-amd64.deb
   wilsung-ai
   ```
 - **Universal Linux (`.tar.gz`):**
   ```bash
-  tar -xzf WilsungAI-v0.1.0-Linux-x86_64.tar.gz
-  cd wilsung-ai-v0.1.0-linux-x86_64
+  tar -xzf WilsungAI-v0.2.0-Linux-x86_64.tar.gz
+  cd wilsung-ai-v0.2.0-linux-x86_64
   ./install-linux.sh
   ```
 

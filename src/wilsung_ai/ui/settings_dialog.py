@@ -130,7 +130,9 @@ class SettingsDialog(QDialog):
                 selection-color: #0B172A;
                 border: 1px solid rgba(253, 186, 18, 55);
             }
+            QPushButton:focus { outline: none; }
             QPushButton {
+                outline: none;
                 background-color: #182D4F;
                 color: #F8FAFC;
                 border: 1px solid rgba(255, 255, 255, 16);
@@ -233,6 +235,7 @@ class SettingsDialog(QDialog):
         for sec, _ in REFRESH_OPTIONS:
             btn = QPushButton()
             btn.setProperty("class", "segBtn")
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.clicked.connect(lambda checked=False, s=sec: self._select_poll(s))
             self._poll_buttons[sec] = btn

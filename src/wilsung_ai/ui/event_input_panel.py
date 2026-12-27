@@ -111,6 +111,8 @@ class EventInputPanel(QFrame):
                 border: 1px solid rgba(253, 186, 18, 34);
                 border-radius: 14px;
             }
+            QPushButton { outline: none; }
+            QPushButton:focus { outline: none; }
             QPushButton.catBtn {
                 background-color: rgba(24, 45, 79, 140);
                 color: #B0C0D6;
@@ -215,6 +217,7 @@ class EventInputPanel(QFrame):
         for cat in ("carb", "insulin", "exercise", "health", "bgm"):
             btn = QPushButton()
             btn.setProperty("class", "catBtn")
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.clicked.connect(lambda checked=False, c=cat: self._select_category(c))
             self._cat_buttons[cat] = btn
@@ -226,6 +229,7 @@ class EventInputPanel(QFrame):
         for _ in range(4):
             pbtn = QPushButton()
             pbtn.setProperty("class", "presetBtn")
+            pbtn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             pbtn.setCursor(Qt.CursorShape.PointingHandCursor)
             self._preset_buttons.append(pbtn)
             self.preset_row.addWidget(pbtn)
@@ -260,6 +264,7 @@ class EventInputPanel(QFrame):
         for mode in ("now", "past", "plan"):
             tbtn = QPushButton()
             tbtn.setProperty("class", "timeBtn")
+            tbtn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             tbtn.setCursor(Qt.CursorShape.PointingHandCursor)
             tbtn.clicked.connect(lambda checked=False, m=mode: self._select_time_mode(m))
             self._time_buttons[mode] = tbtn

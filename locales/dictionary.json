@@ -183,7 +183,9 @@
     "wiz_step_done_uninstall": "Wilsung AI bilgisayarınızdan kaldırıldı.",
     "wiz_step_done_uninstall_kept": "Wilsung AI kaldırıldı. Kişisel geçmiş verileriniz şurada korundu:\n{path}",
     "wiz_error": "İşlem sırasında hata oluştu: {err}",
-    "settings_uninstall_btn": "Uygulamayı Kaldır"
+    "settings_uninstall_btn": "Uygulamayı Kaldır",
+    "menu_undock_notch": "Çentikten Çık (Serbest Mod)",
+    "menu_hover_ghost": "Üzerinde Bekleyince Şeffaflaş"
   },
   "en": {
     "lang_name": "English",
@@ -369,7 +371,9 @@
     "wiz_step_done_uninstall": "Wilsung AI has been uninstalled.",
     "wiz_step_done_uninstall_kept": "Wilsung AI was removed. Your personal history was preserved at:\n{path}",
     "wiz_error": "Operation failed: {err}",
-    "settings_uninstall_btn": "Uninstall App"
+    "settings_uninstall_btn": "Uninstall App",
+    "menu_undock_notch": "Undock Notch (Floating Mode)",
+    "menu_hover_ghost": "Hover Click-Through Ghost"
   },
   "de": {
     "lang_name": "Deutsch",
@@ -555,7 +559,9 @@
     "wiz_step_done_uninstall": "Wilsung AI wurde entfernt.",
     "wiz_step_done_uninstall_kept": "Wilsung AI entfernt. Verlaufsdaten gespeichert unter:\n{path}",
     "wiz_error": "Fehler: {err}",
-    "settings_uninstall_btn": "Deinstallieren"
+    "settings_uninstall_btn": "Deinstallieren",
+    "menu_undock_notch": "Notch lösen (Freier Modus)",
+    "menu_hover_ghost": "Hover-Durchklick-Modus"
   },
   "es": {
     "lang_name": "Español",
@@ -741,7 +747,9 @@
     "wiz_step_done_uninstall": "Wilsung AI ha sido desinstalado.",
     "wiz_step_done_uninstall_kept": "Wilsung AI desinstalado. Tu historial se conservó en:\n{path}",
     "wiz_error": "Error: {err}",
-    "settings_uninstall_btn": "Desinstalar app"
+    "settings_uninstall_btn": "Desinstalar app",
+    "menu_undock_notch": "Desacoplar muesca (Modo libre)",
+    "menu_hover_ghost": "Modo fantasma al pasar cursor"
   },
   "fr": {
     "lang_name": "Français",
@@ -927,6 +935,8 @@
     "wiz_step_done_uninstall": "Wilsung AI a été désinstallé.",
     "wiz_step_done_uninstall_kept": "Wilsung AI désinstallé. Vos données sont conservées dans :\n{path}",
     "wiz_error": "Erreur : {err}",
-    "settings_uninstall_btn": "Désinstaller"
+    "settings_uninstall_btn": "Désinstaller",
+    "menu_undock_notch": "Détacher l'encoche (Mode libre)",
+    "menu_hover_ghost": "Mode fantôme au survol"
   }
 }
