@@ -30,29 +30,6 @@
 
 ---
 
-## What's New in `v0.2.0` — *Smart Notch & Ghost UX*
-
-- **Edge-Docked Dynamic Notch (Number-Only Mode):** Drag the compact widget to the **top**, **left**, or **right** screen edge to snap it flush into a hardware-style notch. On the left and right edges, the notch automatically turns vertical with crisp **90°-rotated typography**.
-- **Edge-Constrained Sliding & Pull-to-Undock:** Hold and slide a docked notch freely along its edge (left/right at the top, up/down on the sides). Pull inward toward the center of the screen to pop smoothly back into floating mode.
-- **Inward Directional Pulse Waves:** When docked as a notch, incoming glucose waves radiate strictly **into the screen** (downward from the top, leftward from the right, rightward from the left) — **Yellow** in target range (`70–180 mg/dL`) and **Red** out of range.
-- **Hover Click-Through Ghost Mode:** Rest your cursor over the floating widget without clicking (`1.0s`) and it gently fades to a faint ghost outline while letting clicks pass straight through to windows behind it (native `WS_EX_TRANSPARENT` on Windows, zero flicker). Move the cursor away to restore automatically.
-- **Notch Auto-Dodge:** Hover over a docked notch without clicking (`0.85s`) and it moves out of your way — **right ↔ left exact opposite**, or **top → right-middle** — then returns automatically once your cursor leaves the original spot.
-- **Range Selector & Taskbar Label Polish:** Switched the `1h / 3h / 6h / 12h / 24h` track to exclusive `QButtonGroup` (`:checked`) with `NoFocus` to eliminate yellow outline artifacts, auto-fitted the live taskbar badge, and tightened the taskbar label (`118 ↗ mg/dL`) so it fits cleanly without truncation.
-
----
-
-## What's New in `v0.1.0` — *More Security*
-
-- **AES-256-GCM Encryption at Rest (`security.py`):** Dexcom passwords, OAuth2 tokens, `glucose_history.json`, `events_history.json` (plus `.bak` backups), and SQLite free-text event notes are encrypted with authenticated AES-256-GCM. The master key is protected via **Windows DPAPI** on Windows and strict `0600` owner-only permissions on Linux (with automatic migration from `v0.0.1` plaintext files).
-- **Hardened OAuth2 & API Client (`dexcom_v3_client.py`):** Cryptographically random 256-bit OAuth `state` verification (blocks localhost CSRF), loopback-only `redirect_uri` enforcement, strict HTTPS + TLS certificate verification, disabled token redirects, bounded response sizes, and automatic secret redaction in logs/errors.
-- **Hardened Installer & Local IPC:** Zip Slip / symlink / zip-bomb protection during extraction, UTF-16LE Base64 PowerShell `-EncodedCommand` execution (eliminates shell/quote injection), and per-user token-authenticated `QUIT` IPC commands.
-- **Concurrency, Memory & Render Optimizations:** Deterministic SQLite connection closing (`_db_session`), `O(N)` bulk reading upserts, `RLock`-synchronized polling with exponential backoff, closed-dialog worker thread guards, Qt tray `QMenu` leak fix, 30 FPS capped outer vibration waves, dense-chart dot culling, and event marker anti-overlap staggering.
-- **ML Integration Surface (`ml_interface.py`):** Thread-safe, immutable `MLDataGateway` with indexed SQLite v2 schema (`readings`, `events`, `daily_context`, `ml_predictions`, `sensor_sessions`), strict exclusion of unconfirmed/expired plans from training data, and automated prediction-vs-actual MAE tracking.
-- **HiDPI / Retina Logo & Redesigned Brand GIFs (`hidpi.py`):** Enabled `PassThrough` HiDPI scaling and device-pixel-ratio-aware `QPixmap` rendering for logos, icons, and animations (eliminates Windows 125%–200% scaling blur and `QMovie` bilinear artifacts). All 3 onboarding GIFs were redesigned in the Wilsung AI Navy & Gold brand palette at 2× Retina resolution (`720×440`, 256-color clean quantization).
-- **Automated Test & Security CI (`.github/workflows/ci.yml`):** Cross-platform `pytest` suite (crypto, API security, multi-threaded stress, storage/ML, Zip Slip, PII leak guard) + **Bandit** static security analysis gating every release.
-
----
-
 ## Key Features
 
 - **Brand-Cohesive Desktop Widget:** Deep navy glass interface (`#0B172A`) with sun-gold accents (`#FDBA12`), smooth collapsible drawers, adjustable opacity (`Ctrl + Mouse Wheel`), always-on-top pinning, and single-instance protection on Windows and Linux.
