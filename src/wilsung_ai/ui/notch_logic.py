@@ -3,9 +3,12 @@ from typing import Optional, Tuple
 
 DOCK_SNAP_THRESHOLD = 18
 DOCK_BREAKAWAY_THRESHOLD = 62
-HOVER_GHOST_DELAY_MS = 1000
-NOTCH_DODGE_DELAY_MS = 850
+HOVER_GHOST_DELAY_MS = 2000
+NOTCH_DODGE_DELAY_MS = 900
+INTERACTION_COOLDOWN_SEC = 3.0
+POINTER_STILLNESS_PX = 4
 GHOST_OPACITY = 0.16
+NOTCH_FLARE_PX = 12.0
 
 
 def clamp_int(value: int, low: int, high: int) -> int:
@@ -16,6 +19,14 @@ def clamp_int(value: int, low: int, high: int) -> int:
     if value > high:
         return high
     return value
+
+
+def compute_notch_flare(width: float, height: float, dock_edge: Optional[str], base_flare: float = NOTCH_FLARE_PX) -> float:
+    if dock_edge == "top":
+        return max(0.0, min(base_flare, width * 0.16, height * 0.45))
+    if dock_edge in ("left", "right"):
+        return max(0.0, min(base_flare, height * 0.16, width * 0.38))
+    return 0.0
 
 
 def detect_snap_edge(
@@ -150,7 +161,7 @@ def compute_directional_wave_rect(
     offset: float,
     dock_edge: Optional[str],
 ) -> Tuple[float, float, float, float]:
-    side_spread = offset * 0.42
+    side_spread = offset * 0.48
     if dock_edge == "top":
         return (
             card_left - side_spread,
@@ -195,3 +206,78 @@ def format_taskbar_title(
     if clean_arrow:
         return f"{value} {clean_arrow} {unit_text}"
     return f"{value} {unit_text}"
+
+
+class SmartGhostGuard:
+    def __init__(
+        self,
+        dwell_sec: float = HOVER_GHOST_DELAY_MS / 1000.0,
+        cooldown_sec: float = INTERACTION_COOLDOWN_SEC,
+        jitter_px: int = POINTER_STILLNESS_PX,
+    ):
+        self.dwell_sec = float(dwell_sec)
+        self.cooldown_sec = float(cooldown_sec)
+        self.jitter_px = int(jitter_px)
+        self._last_interaction_ts: float = -9999.0
+        self._last_move_ts: float = -9999.0
+        self._anchor_pos: Optional[Tuple[int, int]] = None
+
+    def record_interaction(self, now: float) -> None:
+        self._last_interaction_ts = float(now)
+        self._last_move_ts = float(now)
+
+    def reset_hover_anchor(self, x: int, y: int, now: float) -> None:
+        self._anchor_pos = (int(x), int(y))
+        self._last_move_ts = float(now)
+
+    def clear_hover(self) -> None:
+        self._anchor_pos = None
+
+    def record_pointer_move(self, x: int, y: int, now: float) -> bool:
+        ix = int(x)
+        iy = int(y)
+        if self._anchor_pos is None:
+            self._anchor_pos = (ix, iy)
+            self._last_move_ts = float(now)
+            return True
+        dx = ix - self._anchor_pos[0]
+        dy = iy - self._anchor_pos[1]
+        if (dx * dx + dy * dy) >= (self.jitter_px * self.jitter_px):
+            self._anchor_pos = (ix, iy)
+            self._last_move_ts = float(now)
+            return True
+        return False
+
+    def remaining_delay_ms(self, now: float) -> int:
+        since_move = float(now) - self._last_move_ts
+        since_inter = float(now) - self._last_interaction_ts
+        need_move = max(0.0, self.dwell_sec - since_move)
+        need_inter = max(0.0, self.cooldown_sec - since_inter)
+        rem = max(need_move, need_inter)
+        return int(round(rem * 1000.0))
+
+    def can_activate_ghost(
+        self,
+        now: float,
+        hover_ghost_enabled: bool,
+        dock_edge: Optional[str],
+        is_compact: bool,
+        hovering_control: bool,
+        drawer_open: bool,
+        menu_open: bool,
+        dragging: bool,
+        has_input_focus: bool,
+    ) -> bool:
+        if not hover_ghost_enabled:
+            return False
+        if dock_edge is not None:
+            return False
+        if drawer_open or menu_open or dragging or has_input_focus:
+            return False
+        if not is_compact and hovering_control:
+            return False
+        if (float(now) - self._last_interaction_ts) < self.cooldown_sec:
+            return False
+        if (float(now) - self._last_move_ts) < self.dwell_sec:
+            return False
+        return True

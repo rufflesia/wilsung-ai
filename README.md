@@ -10,13 +10,23 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v0.2.0%20Smart%20Notch-FDBA12?style=for-the-badge&labelColor=0B172A" alt="Version v0.2.0 Smart Notch & Ghost UX" />
+  <img src="https://img.shields.io/badge/version-v0.2.1%20Curved%20Notch-FDBA12?style=for-the-badge&labelColor=0B172A" alt="Version v0.2.1 Curved Notch & Performance" />
   <img src="https://img.shields.io/badge/license-GPL--3.0-38BDF8?style=for-the-badge&labelColor=0B172A" alt="License GPL-3.0" />
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-FDBA12?style=for-the-badge&labelColor=0B172A" alt="Platform Windows and Linux" />
   <img src="https://img.shields.io/badge/encryption-AES--256--GCM-30D158?style=for-the-badge&labelColor=0B172A" alt="Encryption AES-256-GCM" />
 </p>
 
 > **Notice:** Wilsung AI is an independent, unofficial open-source project and is **not affiliated with or endorsed by Dexcom, Inc.** It is **not a medical device** — never make insulin dosing or treatment decisions based solely on this software. See [THIRDPARTY.md](THIRDPARTY.md) for full trademark and medical notices.
+
+---
+
+## What's New in `v0.2.1` — *Curved Notch & Performance*
+
+- **Curved Flared Notch Silhouette (`build_notch_path`):** Docked top, left, and right notches now feature smooth $G^1$ concave shoulders flaring seamlessly into the screen edge (narrower tip, wider edge join), with matching curved inward pulse ripples.
+- **Upright Trend Arrows on Side Notches:** Vertical left/right notches rotate only the glucose value by 90° while keeping trend arrows (`↑`, `↗`, `→`, `↘`, `↓`) upright so rising/falling directions are always crystal clear.
+- **Continuous Pull-to-Undock Dragging:** Fixed mouse-grab drop when pulling out of side/top notches by using explicit drag mouse capture (`grabMouse`/`releaseMouse`), transparent-for-mouse display labels, synchronous `sizeHint()` resizing, and deferred tray menu updates.
+- **Smart Activity-Aware Ghost Mode (`2.0s` Delay):** Increased hover-ghost stillness threshold to **2.0 seconds** and added `SmartGhostGuard` — active cursor movement resets the timer, hovering over buttons or opening drawers suppresses ghosting, and clicking/scrolling activates a **3.0s interaction cooldown**.
+- **Rendering & Transition Optimizations:** Replaced CPU-heavy `QGraphicsDropShadowEffect` offscreen blurs with lightweight layered vector shadows, added HiDPI `QPixmap` static-layer caching in `GlucoseChartWidget` (zero re-rasterization on tooltip hover or wave ticks), deduplicated 15-second UI style/font repaints, and added smooth slide + opacity transitions across Full/Compact and Notch Dodge switches.
 
 ---
 
@@ -31,6 +41,17 @@
 
 ---
 
+## What's New in `v0.1.0` — *More Security*
+
+- **AES-256-GCM Encryption at Rest (`security.py`):** Dexcom passwords, OAuth2 tokens, `glucose_history.json`, `events_history.json` (plus `.bak` backups), and SQLite free-text event notes are encrypted with authenticated AES-256-GCM. The master key is protected via **Windows DPAPI** on Windows and strict `0600` owner-only permissions on Linux (with automatic migration from `v0.0.1` plaintext files).
+- **Hardened OAuth2 & API Client (`dexcom_v3_client.py`):** Cryptographically random 256-bit OAuth `state` verification (blocks localhost CSRF), loopback-only `redirect_uri` enforcement, strict HTTPS + TLS certificate verification, disabled token redirects, bounded response sizes, and automatic secret redaction in logs/errors.
+- **Hardened Installer & Local IPC:** Zip Slip / symlink / zip-bomb protection during extraction, UTF-16LE Base64 PowerShell `-EncodedCommand` execution (eliminates shell/quote injection), and per-user token-authenticated `QUIT` IPC commands.
+- **Concurrency, Memory & Render Optimizations:** Deterministic SQLite connection closing (`_db_session`), `O(N)` bulk reading upserts, `RLock`-synchronized polling with exponential backoff, closed-dialog worker thread guards, Qt tray `QMenu` leak fix, 30 FPS capped outer vibration waves, dense-chart dot culling, and event marker anti-overlap staggering.
+- **ML Integration Surface (`ml_interface.py`):** Thread-safe, immutable `MLDataGateway` with indexed SQLite v2 schema (`readings`, `events`, `daily_context`, `ml_predictions`, `sensor_sessions`), strict exclusion of unconfirmed/expired plans from training data, and automated prediction-vs-actual MAE tracking.
+- **HiDPI / Retina Logo & Redesigned Brand GIFs (`hidpi.py`):** Enabled `PassThrough` HiDPI scaling and device-pixel-ratio-aware `QPixmap` rendering for logos, icons, and animations (eliminates Windows 125%–200% scaling blur and `QMovie` bilinear artifacts). All 3 onboarding GIFs were redesigned in the Wilsung AI Navy & Gold brand palette at 2× Retina resolution (`720×440`, 256-color clean quantization).
+- **Automated Test & Security CI (`.github/workflows/ci.yml`):** Cross-platform `pytest` suite (crypto, API security, multi-threaded stress, storage/ML, Zip Slip, PII leak guard) + **Bandit** static security analysis gating every release.
+
+---
 
 ## Key Features
 
@@ -59,20 +80,20 @@ Pre-built **Windows** and **Linux** installers are built automatically by **GitH
 
 ### Windows
 Download from [**GitHub Releases**](../../releases):
-- **`WilsungAI-v0.2.0-Windows-Installer.exe`** — Custom Wilsung AI GUI Installer & Uninstaller (`%LOCALAPPDATA%\WilsungAI`, no admin rights needed).
-- **`WilsungAI-v0.2.0-Windows-Setup.exe`** — Native Windows Inno Setup wizard.
-- **`WilsungAI-v0.2.0-Windows-Portable.zip`** — Standalone portable `.exe` bundle.
+- **`WilsungAI-v0.2.1-Windows-Installer.exe`** — Custom Wilsung AI GUI Installer & Uninstaller (`%LOCALAPPDATA%\WilsungAI`, no admin rights needed).
+- **`WilsungAI-v0.2.1-Windows-Setup.exe`** — Native Windows Inno Setup wizard.
+- **`WilsungAI-v0.2.1-Windows-Portable.zip`** — Standalone portable `.exe` bundle.
 
 ### Linux (Ubuntu / Debian & x86_64)
 - **Debian / Ubuntu (`.deb`):**
   ```bash
-  sudo apt install ./WilsungAI-v0.2.0-Linux-amd64.deb
+  sudo apt install ./WilsungAI-v0.2.1-Linux-amd64.deb
   wilsung-ai
   ```
 - **Universal Linux (`.tar.gz`):**
   ```bash
-  tar -xzf WilsungAI-v0.2.0-Linux-x86_64.tar.gz
-  cd wilsung-ai-v0.2.0-linux-x86_64
+  tar -xzf WilsungAI-v0.2.1-Linux-x86_64.tar.gz
+  cd wilsung-ai-v0.2.1-linux-x86_64
   ./install-linux.sh
   ```
 

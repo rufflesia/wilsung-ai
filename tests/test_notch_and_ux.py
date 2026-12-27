@@ -3,9 +3,13 @@ import unittest
 from wilsung_ai.ui.notch_logic import (
     DOCK_BREAKAWAY_THRESHOLD,
     DOCK_SNAP_THRESHOLD,
+    HOVER_GHOST_DELAY_MS,
+    INTERACTION_COOLDOWN_SEC,
+    SmartGhostGuard,
     compute_directional_wave_rect,
     compute_docked_position,
     compute_notch_dodge_target,
+    compute_notch_flare,
     detect_snap_edge,
     format_taskbar_title,
     should_undock_from_edge,
@@ -77,6 +81,19 @@ class TestNotchAndUx(unittest.TestCase):
         self.assertEqual(x3, 1920 - 56)
         self.assertEqual(y3, (1040 - 150) // 2)
 
+    def test_curved_notch_flare_geometry(self) -> None:
+        self.assertEqual(compute_notch_flare(160.0, 48.0, None), 0.0)
+        f_top = compute_notch_flare(160.0, 44.0, "top")
+        self.assertGreater(f_top, 8.0)
+        self.assertLessEqual(f_top, 12.0)
+
+        f_side = compute_notch_flare(44.0, 130.0, "right")
+        self.assertGreater(f_side, 8.0)
+        self.assertLessEqual(f_side, 12.0)
+
+        f_tiny = compute_notch_flare(20.0, 20.0, "left")
+        self.assertLessEqual(f_tiny, 3.2)
+
     def test_directional_wave_rect_radiates_inward_only(self) -> None:
         wl, wt, wr, wb = compute_directional_wave_rect(16.0, 0.0, 156.0, 44.0, 10.0, "top")
         self.assertEqual(wt, 0.0)
@@ -94,6 +111,61 @@ class TestNotchAndUx(unittest.TestCase):
 
         wl4, wt4, wr4, wb4 = compute_directional_wave_rect(15.0, 15.0, 155.0, 65.0, 10.0, None)
         self.assertEqual((wl4, wt4, wr4, wb4), (5.0, 5.0, 165.0, 75.0))
+
+    def test_smart_ghost_guard_respects_2s_delay_and_active_use(self) -> None:
+        self.assertEqual(HOVER_GHOST_DELAY_MS, 2000)
+        guard = SmartGhostGuard()
+        t0 = 100.0
+        guard.reset_hover_anchor(500, 500, t0)
+
+        self.assertFalse(
+            guard.can_activate_ghost(t0 + 1.5, True, None, False, False, False, False, False, False)
+        )
+        self.assertTrue(
+            guard.can_activate_ghost(t0 + 2.05, True, None, False, False, False, False, False, False)
+        )
+
+        self.assertFalse(
+            guard.can_activate_ghost(t0 + 2.5, True, None, False, True, False, False, False, False)
+        )
+        self.assertTrue(
+            guard.can_activate_ghost(t0 + 2.5, True, None, True, True, False, False, False, False)
+        )
+
+        self.assertFalse(guard.record_pointer_move(502, 501, t0 + 2.1))
+        self.assertTrue(guard.record_pointer_move(510, 500, t0 + 2.2))
+        self.assertFalse(
+            guard.can_activate_ghost(t0 + 3.5, True, None, False, False, False, False, False, False)
+        )
+        self.assertTrue(
+            guard.can_activate_ghost(t0 + 4.3, True, None, False, False, False, False, False, False)
+        )
+
+        guard.record_interaction(t0 + 5.0)
+        self.assertFalse(
+            guard.can_activate_ghost(t0 + 7.2, True, None, False, False, False, False, False, False)
+        )
+        self.assertGreater(guard.remaining_delay_ms(t0 + 7.2), 0)
+        self.assertTrue(
+            guard.can_activate_ghost(
+                t0 + 5.0 + INTERACTION_COOLDOWN_SEC + 0.1,
+                True,
+                None,
+                False,
+                False,
+                False,
+                False,
+                False,
+                False,
+            )
+        )
+
+        self.assertFalse(
+            guard.can_activate_ghost(t0 + 20.0, True, "right", True, False, False, False, False, False)
+        )
+        self.assertFalse(
+            guard.can_activate_ghost(t0 + 20.0, True, None, False, False, True, False, False, False)
+        )
 
     def test_taskbar_title_is_concise_and_clean(self) -> None:
         fresh = format_taskbar_title(118, "↗", False, "mg/dL", "Wilsung AI")

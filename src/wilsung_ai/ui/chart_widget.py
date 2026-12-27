@@ -11,6 +11,7 @@ from PyQt6.QtGui import (
     QPainter,
     QPainterPath,
     QPen,
+    QPixmap,
     QPolygonF,
 )
 from PyQt6.QtWidgets import QWidget
@@ -80,10 +81,23 @@ class GlucoseChartWidget(QWidget):
         self._hovered_point: Optional[Tuple[QPointF, Dict[str, Any]]] = None
         self._hovered_event: Optional[Tuple[QPointF, Dict[str, Any]]] = None
 
+        self._data_revision: int = 0
+        self._static_cache: Optional[QPixmap] = None
+        self._static_cache_key: Optional[Tuple[Any, ...]] = None
+
         self._waves: List[Dict[str, Any]] = []
         self._wave_timer = QTimer(self)
         self._wave_timer.setInterval(33)
         self._wave_timer.timeout.connect(self._tick_waves)
+
+    def _invalidate_cache(self) -> None:
+        self._data_revision += 1
+        self._static_cache = None
+        self._static_cache_key = None
+
+    def invalidate_language_cache(self) -> None:
+        self._invalidate_cache()
+        self.update()
 
     def set_data(
         self,
@@ -110,15 +124,18 @@ class GlucoseChartWidget(QWidget):
 
         self._hovered_point = None
         self._hovered_event = None
+        self._invalidate_cache()
         self.update()
 
     def set_chart_mode(self, mode: str) -> None:
-        if mode in CHART_MODES:
+        if mode in CHART_MODES and mode != self._chart_mode:
             self._chart_mode = mode
+            self._invalidate_cache()
             self.update()
 
     def set_filters(self, filters: Dict[str, bool]) -> None:
         self._filters = dict(filters)
+        self._invalidate_cache()
         self.update()
 
     def trigger_wave(self, glucose_value: Optional[int]) -> None:
@@ -321,11 +338,30 @@ class GlucoseChartWidget(QWidget):
             src_tag = "UI"
         return f"{label} · {src_tag} · {t_str}"
 
-    def paintEvent(self, event) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    def _ensure_static_cache(self) -> QPixmap:
+        w = max(1, self.width())
+        h = max(1, self.height())
+        dpr = max(1.0, float(self.devicePixelRatioF()))
+        cache_key = (w, h, round(dpr, 2), self._data_revision, self.i18n.language)
+        if self._static_cache is not None and self._static_cache_key == cache_key:
+            return self._static_cache
 
-        rect = QRectF(self.rect())
+        phys_w = max(1, int(round(w * dpr)))
+        phys_h = max(1, int(round(h * dpr)))
+        pix = QPixmap(phys_w, phys_h)
+        pix.setDevicePixelRatio(dpr)
+        pix.fill(Qt.GlobalColor.transparent)
+
+        painter = QPainter(pix)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        self._render_static_layer(painter, QRectF(0.0, 0.0, float(w), float(h)))
+        painter.end()
+
+        self._static_cache = pix
+        self._static_cache_key = cache_key
+        return pix
+
+    def _render_static_layer(self, painter: QPainter, rect: QRectF) -> None:
         pad_l = 30.0
         pad_r = 12.0
         pad_t = 14.0
@@ -487,20 +523,6 @@ class GlucoseChartWidget(QWidget):
         for idx, (pt, r) in enumerate(self._points):
             c = get_glucose_color(int(r["value"]))
             if idx == last_idx:
-                now_mono = time.monotonic()
-                for w in self._waves:
-                    elapsed = now_mono - w["start"]
-                    if 0.0 <= elapsed <= w["duration"]:
-                        prog = elapsed / w["duration"]
-                        eased = 1.0 - math.pow(1.0 - prog, 2.2)
-                        wave_r = 4.2 + eased * 10.5
-                        alpha = int(max(0.0, (1.0 - prog) * 185.0))
-                        wc = QColor(w["color"])
-                        wc.setAlpha(alpha)
-                        painter.setPen(QPen(wc, 1.5))
-                        painter.setBrush(Qt.BrushStyle.NoBrush)
-                        painter.drawEllipse(pt, wave_r, wave_r)
-
                 halo = QColor(c)
                 halo.setAlpha(75)
                 painter.setPen(Qt.PenStyle.NoPen)
@@ -555,8 +577,7 @@ class GlucoseChartWidget(QWidget):
             placed_positions.append((ex, ey))
             ep_pt = QPointF(ex, ey)
             self._event_markers.append((ep_pt, ev))
-            is_hov = self._hovered_event is not None and self._hovered_event[1] == ev
-            self._draw_event_shape(painter, ep_pt, ev, is_hov)
+            self._draw_event_shape(painter, ep_pt, ev, False)
 
         painter.setPen(QColor(176, 192, 214, 115))
         painter.setFont(label_font)
@@ -568,10 +589,35 @@ class GlucoseChartWidget(QWidget):
         painter.drawText(QRectF(plot.center().x() - 21, plot.bottom() + 3, 42, 14), Qt.AlignmentFlag.AlignCenter, mid_label)
         painter.drawText(QRectF(plot.right() - 42, plot.bottom() + 3, 42, 14), Qt.AlignmentFlag.AlignRight, end_label)
 
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        cached_pix = self._ensure_static_cache()
+        painter.drawPixmap(0, 0, cached_pix)
+
+        if self._waves and self._points:
+            last_pt = self._points[-1][0]
+            now_mono = time.monotonic()
+            for w in self._waves:
+                elapsed = now_mono - w["start"]
+                if 0.0 <= elapsed <= w["duration"]:
+                    prog = elapsed / w["duration"]
+                    eased = 1.0 - math.pow(1.0 - prog, 2.2)
+                    wave_r = 4.2 + eased * 10.5
+                    alpha = int(max(0.0, (1.0 - prog) * 185.0))
+                    wc = QColor(w["color"])
+                    wc.setAlpha(alpha)
+                    painter.setPen(QPen(wc, 1.5))
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.drawEllipse(last_pt, wave_r, wave_r)
+
+        rect = QRectF(self.rect())
         if self._hovered_event is not None:
             h_pt, h_ev = self._hovered_event
             ev_type = str(h_ev.get("event_type", "health")).lower()
             h_color = EVENT_COLORS.get(ev_type, QColor("#F8FAFC"))
+            self._draw_event_shape(painter, h_pt, h_ev, True)
             tip_text = self._format_event_tooltip(h_ev)
             self._draw_tooltip(painter, rect, h_pt, tip_text, h_color)
         elif self._hovered_point is not None:
