@@ -6,13 +6,13 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from pydexcom import Dexcom
 
-from wilsung_ai.analytics import compute_share_pull_params
-from wilsung_ai.config_manager import ConfigManager
-from wilsung_ai.dexcom_v3_client import DexcomV3Client
-from wilsung_ai.i18n import detect_preferred_regions
-from wilsung_ai.ml_interface import MLDataGateway
-from wilsung_ai.security import sanitize_secret_text
-from wilsung_ai.storage import GlucoseStorage
+from wirsung_ai.analytics import compute_share_pull_params
+from wirsung_ai.config_manager import ConfigManager
+from wirsung_ai.dexcom_v3_client import DexcomV3Client
+from wirsung_ai.i18n import detect_preferred_regions
+from wirsung_ai.ml_interface import MLDataGateway
+from wirsung_ai.security import sanitize_secret_text
+from wirsung_ai.storage import GlucoseStorage
 
 logger = logging.getLogger(__name__)
 

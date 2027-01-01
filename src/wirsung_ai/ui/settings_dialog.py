@@ -23,14 +23,14 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from wilsung_ai.config_manager import ConfigManager
-from wilsung_ai.dexcom_v3_client import DexcomV3Client
-from wilsung_ai.i18n import I18nManager
-from wilsung_ai.ui.hidpi import build_crisp_window_icon
-from wilsung_ai.ui.login_dialog import LoginDialog
-from wilsung_ai.ui.smooth_drawer import SmoothDrawer
-from wilsung_ai.security import sanitize_secret_text
-from wilsung_ai.storage import GlucoseStorage
+from wirsung_ai.config_manager import ConfigManager
+from wirsung_ai.dexcom_v3_client import DexcomV3Client
+from wirsung_ai.i18n import I18nManager
+from wirsung_ai.ui.hidpi import build_crisp_window_icon
+from wirsung_ai.ui.login_dialog import LoginDialog
+from wirsung_ai.ui.smooth_drawer import SmoothDrawer
+from wirsung_ai.security import sanitize_secret_text
+from wirsung_ai.storage import GlucoseStorage
 
 
 REFRESH_OPTIONS = [
@@ -383,7 +383,7 @@ class SettingsDialog(QDialog):
     def _find_uninstaller_target() -> Optional[Path]:
         if getattr(sys, "frozen", False):
             base = Path(sys.executable).resolve().parent
-            for name in ("unins000.exe", "WilsungAI-Installer.exe"):
+            for name in ("unins000.exe", "WirsungAI-Installer.exe"):
                 cand = base / name
                 if cand.exists():
                     return cand

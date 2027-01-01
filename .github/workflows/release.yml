@@ -9,7 +9,7 @@ on:
       version:
         description: "Release version label (default: 0.1.0)"
         required: false
-        default: "0.3.0"
+        default: "0.4.0"
 
 permissions:
   contents: write
@@ -56,7 +56,7 @@ jobs:
           } elseif ("${{ inputs.version }}" -ne "") {
             $v = "${{ inputs.version }}"
           } else {
-            $v = "0.3.0"
+            $v = "0.4.0"
           }
           echo "version=$v" >> $env:GITHUB_OUTPUT
 
@@ -71,40 +71,40 @@ jobs:
           python -m pip install -r requirements.txt
           python -m pip install pyinstaller
 
-      - name: Build WilsungAI.exe
+      - name: Build WirsungAI.exe
         shell: pwsh
         run: |
           python -m PyInstaller --noconfirm --clean --windowed `
             --paths src `
-            --name WilsungAI `
-            --icon assets/wilsung_ai.ico `
+            --name WirsungAI `
+            --icon assets/wirsung_ai.ico `
             --add-data "locales/dictionary.json;locales" `
             --add-data "assets;assets" `
             --collect-submodules pydexcom `
             --collect-submodules cryptography `
-            src/wilsung_ai/__main__.py
+            src/wirsung_ai/__main__.py
 
       - name: Package Portable ZIP and Embedded Payload
         shell: pwsh
         run: |
           $v = "${{ steps.ver.outputs.version }}"
           New-Item -ItemType Directory -Force -Path build | Out-Null
-          Compress-Archive -Path "dist/WilsungAI/*" -DestinationPath "build/payload.zip" -Force
-          Compress-Archive -Path "dist/WilsungAI/*" -DestinationPath "dist/WilsungAI-v$v-Windows-Portable.zip" -Force
+          Compress-Archive -Path "dist/WirsungAI/*" -DestinationPath "build/payload.zip" -Force
+          Compress-Archive -Path "dist/WirsungAI/*" -DestinationPath "dist/WirsungAI-v$v-Windows-Portable.zip" -Force
 
-      - name: Build WilsungAI Windows GUI Installer (.exe)
+      - name: Build WirsungAI Windows GUI Installer (.exe)
         shell: pwsh
         run: |
           $v = "${{ steps.ver.outputs.version }}"
           python -m PyInstaller --noconfirm --clean --onefile --windowed `
             --paths src `
-            --name "WilsungAI-v$v-Windows-Installer" `
-            --icon assets/wilsung_ai.ico `
+            --name "WirsungAI-v$v-Windows-Installer" `
+            --icon assets/wirsung_ai.ico `
             --add-data "locales/dictionary.json;locales" `
             --add-data "assets;assets" `
             --add-data "build/payload.zip;." `
             --collect-submodules cryptography `
-            src/wilsung_ai/installer_wizard.py
+            src/wirsung_ai/installer_wizard.py
 
       - name: Build Inno Setup Installer (.exe)
         shell: pwsh
@@ -112,7 +112,7 @@ jobs:
           $v = "${{ steps.ver.outputs.version }}"
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (Test-Path $iscc) {
-            & $iscc "/DMyAppVersion=$v" "packaging/windows/wilsung_installer.iss"
+            & $iscc "/DMyAppVersion=$v" "packaging/windows/wirsung_installer.iss"
           } else {
             Write-Host "ISCC.exe not found on runner, skipping Inno Setup build."
           }
@@ -120,11 +120,11 @@ jobs:
       - name: Upload Windows Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: wilsung-ai-windows
+          name: wirsung-ai-windows
           path: |
-            dist/WilsungAI-v*-Windows-Installer.exe
-            dist/WilsungAI-v*-Windows-Setup.exe
-            dist/WilsungAI-v*-Windows-Portable.zip
+            dist/WirsungAI-v*-Windows-Installer.exe
+            dist/WirsungAI-v*-Windows-Setup.exe
+            dist/WirsungAI-v*-Windows-Portable.zip
 
   build-linux:
     name: Build Linux (.deb & .tar.gz)
@@ -142,7 +142,7 @@ jobs:
           elif [[ -n "${{ inputs.version }}" ]]; then
             V="${{ inputs.version }}"
           else
-            V="0.3.0"
+            V="0.4.0"
           fi
           echo "version=${V}" >> "${GITHUB_OUTPUT}"
 
@@ -164,58 +164,58 @@ jobs:
 
       - name: Build Linux Binary
         run: |
-          python -m PyInstaller --noconfirm --clean --windowed             --paths src             --name WilsungAI             --add-data "locales/dictionary.json:locales"             --add-data "assets:assets"             --collect-submodules pydexcom             --collect-submodules cryptography             src/wilsung_ai/__main__.py
+          python -m PyInstaller --noconfirm --clean --windowed             --paths src             --name WirsungAI             --add-data "locales/dictionary.json:locales"             --add-data "assets:assets"             --collect-submodules pydexcom             --collect-submodules cryptography             src/wirsung_ai/__main__.py
 
       - name: Package Linux Portable Archive (.tar.gz)
         run: |
           V="${{ steps.ver.outputs.version }}"
-          STAGE="build/linux-tar/wilsung-ai-v${V}-linux-x86_64"
+          STAGE="build/linux-tar/wirsung-ai-v${V}-linux-x86_64"
           mkdir -p "${STAGE}"
-          cp -r dist/WilsungAI "${STAGE}/WilsungAI"
+          cp -r dist/WirsungAI "${STAGE}/WirsungAI"
           cp packaging/linux/install-linux.sh "${STAGE}/install-linux.sh"
-          cp packaging/linux/wilsung-ai.desktop "${STAGE}/wilsung-ai.desktop"
-          cp assets/wilsung_ai_logo.png "${STAGE}/wilsung_ai_logo.png"
-          chmod +x "${STAGE}/install-linux.sh" "${STAGE}/WilsungAI/WilsungAI"
-          tar -czf "dist/WilsungAI-v${V}-Linux-x86_64.tar.gz" -C build/linux-tar "wilsung-ai-v${V}-linux-x86_64"
+          cp packaging/linux/wirsung-ai.desktop "${STAGE}/wirsung-ai.desktop"
+          cp assets/wirsung_ai_logo.png "${STAGE}/wirsung_ai_logo.png"
+          chmod +x "${STAGE}/install-linux.sh" "${STAGE}/WirsungAI/WirsungAI"
+          tar -czf "dist/WirsungAI-v${V}-Linux-x86_64.tar.gz" -C build/linux-tar "wirsung-ai-v${V}-linux-x86_64"
 
       - name: Package Debian/Ubuntu Installer (.deb)
         run: |
           V="${{ steps.ver.outputs.version }}"
-          DEB_ROOT="build/deb/wilsung-ai_${V}_amd64"
+          DEB_ROOT="build/deb/wirsung-ai_${V}_amd64"
           mkdir -p "${DEB_ROOT}/DEBIAN"
-          mkdir -p "${DEB_ROOT}/opt/wilsung-ai"
+          mkdir -p "${DEB_ROOT}/opt/wirsung-ai"
           mkdir -p "${DEB_ROOT}/usr/local/bin"
           mkdir -p "${DEB_ROOT}/usr/share/applications"
           mkdir -p "${DEB_ROOT}/usr/share/icons/hicolor/256x256/apps"
 
-          cp -r dist/WilsungAI/. "${DEB_ROOT}/opt/wilsung-ai/"
-          chmod +x "${DEB_ROOT}/opt/wilsung-ai/WilsungAI"
-          ln -s /opt/wilsung-ai/WilsungAI "${DEB_ROOT}/usr/local/bin/wilsung-ai"
-          cp packaging/linux/wilsung-ai.desktop "${DEB_ROOT}/usr/share/applications/wilsung-ai.desktop"
-          cp assets/wilsung_ai_logo.png "${DEB_ROOT}/usr/share/icons/hicolor/256x256/apps/wilsung-ai.png"
+          cp -r dist/WirsungAI/. "${DEB_ROOT}/opt/wirsung-ai/"
+          chmod +x "${DEB_ROOT}/opt/wirsung-ai/WirsungAI"
+          ln -s /opt/wirsung-ai/WirsungAI "${DEB_ROOT}/usr/local/bin/wirsung-ai"
+          cp packaging/linux/wirsung-ai.desktop "${DEB_ROOT}/usr/share/applications/wirsung-ai.desktop"
+          cp assets/wirsung_ai_logo.png "${DEB_ROOT}/usr/share/icons/hicolor/256x256/apps/wirsung-ai.png"
 
           cat > "${DEB_ROOT}/DEBIAN/control" <<EOF
-          Package: wilsung-ai
+          Package: wirsung-ai
           Version: ${V}
           Section: utils
           Priority: optional
           Architecture: amd64
-          Maintainer: Wilsung AI
+          Maintainer: Wirsung AI
           Depends: libxcb-cursor0, libxkbcommon0, libegl1, libgl1, libdbus-1-3, libfontconfig1
-          Description: Wilsung AI - AI-Powered Glucose Assistant & Desktop Widget
+          Description: Wirsung AI - AI-Powered Glucose Assistant & Desktop Widget
            Desktop glucose monitoring widget compatible with Dexcom G7 / ONE+ / G6.
            Not affiliated with or endorsed by Dexcom, Inc.
           EOF
 
-          dpkg-deb --build "${DEB_ROOT}" "dist/WilsungAI-v${V}-Linux-amd64.deb"
+          dpkg-deb --build "${DEB_ROOT}" "dist/WirsungAI-v${V}-Linux-amd64.deb"
 
       - name: Upload Linux Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: wilsung-ai-linux
+          name: wirsung-ai-linux
           path: |
-            dist/WilsungAI-v*-Linux-x86_64.tar.gz
-            dist/WilsungAI-v*-Linux-amd64.deb
+            dist/WirsungAI-v*-Linux-x86_64.tar.gz
+            dist/WirsungAI-v*-Linux-amd64.deb
 
   publish-release:
     name: Publish GitHub Release
@@ -230,7 +230,7 @@ jobs:
             TAG="${GITHUB_REF_NAME}"
           else
             RAW="${{ inputs.version }}"
-            RAW="${RAW:-0.3.0}"
+            RAW="${RAW:-0.4.0}"
             TAG="v${RAW#v}"
           fi
           echo "name=${TAG}" >> "${GITHUB_OUTPUT}"
@@ -238,19 +238,19 @@ jobs:
       - name: Download Windows Artifacts
         uses: actions/download-artifact@v4
         with:
-          name: wilsung-ai-windows
+          name: wirsung-ai-windows
           path: release-assets
 
       - name: Download Linux Artifacts
         uses: actions/download-artifact@v4
         with:
-          name: wilsung-ai-linux
+          name: wirsung-ai-linux
           path: release-assets
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.tag.outputs.name }}
-          name: "Wilsung AI ${{ steps.tag.outputs.name }} — Widget2"
+          name: "Wirsung AI ${{ steps.tag.outputs.name }} — Widget+"
           generate_release_notes: true
           files: release-assets/*

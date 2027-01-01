@@ -12,7 +12,8 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 
-ENVELOPE_PREFIX = "WILSUNG_ENC_V1:"
+ENVELOPE_PREFIX = "WIRSUNG_ENC_V1:"
+LEGACY_ENVELOPE_PREFIX = "WILSUNG_ENC_V1:"
 FIELD_PREFIX = "enc:v1:"
 DPAPI_HEADER = b"WDPAPI1:"
 RAW_KEY_HEADER = b"WRAWK1:"
@@ -65,7 +66,7 @@ def _dpapi_protect(raw: bytes) -> bytes:
     out_blob = _DataBlob()
     ok = crypt32.CryptProtectData(
         ctypes.byref(in_blob),
-        "WilsungAI",
+        "WirsungAI",
         None,
         None,
         None,
@@ -137,6 +138,10 @@ class SecretBox:
 
     def _load_or_create_key(self) -> bytes:
         with self._lock:
+            if not self.key_path.exists():
+                legacy_key = self.key_path.with_name("wilsung_ai.key")
+                if legacy_key.exists():
+                    write_restricted_bytes(self.key_path, legacy_key.read_bytes())
             if self.key_path.exists():
                 blob = self.key_path.read_bytes()
                 if blob.startswith(DPAPI_HEADER):
@@ -174,9 +179,14 @@ class SecretBox:
 
     def decrypt_bytes(self, payload: bytes, aad: str = "") -> bytes:
         prefix = ENVELOPE_PREFIX.encode("ascii")
-        if not payload.startswith(prefix):
-            raise ValueError("Payload is not an encrypted Wilsung envelope.")
-        raw = base64.urlsafe_b64decode(payload[len(prefix):].strip())
+        legacy_prefix = LEGACY_ENVELOPE_PREFIX.encode("ascii")
+        if payload.startswith(prefix):
+            body = payload[len(prefix):].strip()
+        elif payload.startswith(legacy_prefix):
+            body = payload[len(legacy_prefix):].strip()
+        else:
+            raise ValueError("Payload is not an encrypted Wirsung envelope.")
+        raw = base64.urlsafe_b64decode(body)
         if len(raw) <= NONCE_LENGTH:
             raise ValueError("Encrypted payload is truncated.")
         nonce = raw[:NONCE_LENGTH]
@@ -188,7 +198,9 @@ class SecretBox:
             raise ValueError("Decryption failed: integrity check (GCM tag) mismatch.") from exc
 
     def is_encrypted_blob(self, payload: bytes) -> bool:
-        return payload.startswith(ENVELOPE_PREFIX.encode("ascii"))
+        if payload.startswith(ENVELOPE_PREFIX.encode("ascii")):
+            return True
+        return payload.startswith(LEGACY_ENVELOPE_PREFIX.encode("ascii"))
 
     def encrypt_field(self, plaintext: str, context: str) -> str:
         if not plaintext:

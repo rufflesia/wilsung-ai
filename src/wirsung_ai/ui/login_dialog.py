@@ -14,13 +14,13 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from wilsung_ai.branding import APP_COMPATIBILITY, APP_NAME, APP_TAGLINE
-from wilsung_ai.config_manager import ConfigManager
-from wilsung_ai.dexcom_service import connect_share_with_auto_region
-from wilsung_ai.ui.guide_dialog import GuideDialog
-from wilsung_ai.ui.hidpi import build_crisp_window_icon, load_crisp_pixmap
-from wilsung_ai.i18n import I18nManager
-from wilsung_ai.security import sanitize_secret_text
+from wirsung_ai.branding import APP_COMPATIBILITY, APP_NAME, APP_TAGLINE
+from wirsung_ai.config_manager import ConfigManager
+from wirsung_ai.dexcom_service import connect_share_with_auto_region
+from wirsung_ai.ui.guide_dialog import GuideDialog
+from wirsung_ai.ui.hidpi import build_crisp_window_icon, load_crisp_pixmap
+from wirsung_ai.i18n import I18nManager
+from wirsung_ai.security import sanitize_secret_text
 
 
 class LoginDialog(QDialog):
@@ -137,7 +137,7 @@ class LoginDialog(QDialog):
 
         logo_lbl = QLabel()
         logo_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        logo_file = self.assets_dir / "wilsung_ai_logo.png"
+        logo_file = self.assets_dir / "wirsung_ai_logo.png"
         pix = load_crisp_pixmap(logo_file, 68, 68, self)
         if pix is not None:
             logo_lbl.setPixmap(pix)

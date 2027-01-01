@@ -12,8 +12,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
-from wilsung_ai.analytics import AVERAGE_PERIOD_SPECS, evaluate_period_stats
-from wilsung_ai.security import (
+from wirsung_ai.analytics import AVERAGE_PERIOD_SPECS, evaluate_period_stats
+from wirsung_ai.security import (
     SecretBox,
     sanitize_user_note,
     set_owner_only_permissions,
@@ -42,7 +42,7 @@ class AtomicJsonStore:
         self.backup_path = Path(f"{file_path}.bak")
         self.retention_days = retention_days
         if secret_box is None:
-            self.secret_box = SecretBox(self.file_path.parent / "wilsung_ai.key")
+            self.secret_box = SecretBox(self.file_path.parent / "wirsung_ai.key")
         else:
             self.secret_box = secret_box
         self._aad = f"store:{self.file_path.name}"
@@ -172,7 +172,7 @@ class GlucoseStorage(AtomicJsonStore):
     ):
         base_dir = Path(file_path).resolve().parent
         if secret_box is None:
-            resolved_box = SecretBox(base_dir / "wilsung_ai.key")
+            resolved_box = SecretBox(base_dir / "wirsung_ai.key")
         else:
             resolved_box = secret_box
 

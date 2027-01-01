@@ -7,9 +7,10 @@ import unittest
 from datetime import datetime
 from pathlib import Path
 
-from wilsung_ai.config_manager import ConfigManager
-from wilsung_ai.security import (
+from wirsung_ai.config_manager import ConfigManager
+from wirsung_ai.security import (
     ENVELOPE_PREFIX,
+    LEGACY_ENVELOPE_PREFIX,
     FIELD_PREFIX,
     SecretBox,
     load_or_create_ipc_token,
@@ -17,13 +18,13 @@ from wilsung_ai.security import (
     sanitize_secret_text,
     sanitize_user_note,
 )
-from wilsung_ai.storage import GlucoseStorage
+from wirsung_ai.storage import GlucoseStorage
 
 
 class TestSecurityCrypto(unittest.TestCase):
     def test_aes_gcm_roundtrip_and_tamper_detection(self) -> None:
         with tempfile.TemporaryDirectory() as td:
-            key_path = Path(td) / "wilsung_ai.key"
+            key_path = Path(td) / "wirsung_ai.key"
             box = SecretBox(key_path)
             self.assertTrue(key_path.exists())
             if sys.platform != "win32":
@@ -154,6 +155,29 @@ class TestSecurityCrypto(unittest.TestCase):
             self.assertGreaterEqual(len(tok1), 32)
             self.assertEqual(read_ipc_token(tdp), tok1)
             self.assertEqual(load_or_create_ipc_token(tdp), tok1)
+
+
+
+    def test_legacy_wilsung_key_and_envelope_migration(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            legacy_key = tdp / "wilsung_ai.key"
+            old_box = SecretBox(legacy_key)
+            new_enc = old_box.encrypt_bytes(b"legacy-data", aad="store:glucose_history.json")
+            legacy_enc = new_enc.replace(
+                ENVELOPE_PREFIX.encode("ascii"),
+                LEGACY_ENVELOPE_PREFIX.encode("ascii"),
+                1,
+            )
+
+            new_key = tdp / "wirsung_ai.key"
+            migrated_box = SecretBox(new_key)
+            self.assertTrue(new_key.exists())
+            self.assertTrue(migrated_box.is_encrypted_blob(legacy_enc))
+            self.assertEqual(
+                migrated_box.decrypt_bytes(legacy_enc, aad="store:glucose_history.json"),
+                b"legacy-data",
+            )
 
 
 if __name__ == "__main__":

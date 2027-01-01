@@ -79,8 +79,8 @@ def render_movie_frame_crisp(
 
 
 def build_crisp_window_icon(assets_dir: Path) -> QIcon:
-    png_file = assets_dir / "wilsung_ai_logo.png"
-    ico_file = assets_dir / "wilsung_ai.ico"
+    png_file = assets_dir / "wirsung_ai_logo.png"
+    ico_file = assets_dir / "wirsung_ai.ico"
     if png_file.exists():
         src = QPixmap(str(png_file))
         if not src.isNull():

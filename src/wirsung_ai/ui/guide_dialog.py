@@ -13,8 +13,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from wilsung_ai.i18n import I18nManager
-from wilsung_ai.ui.hidpi import build_crisp_window_icon, render_movie_frame_crisp
+from wirsung_ai.i18n import I18nManager
+from wirsung_ai.ui.hidpi import build_crisp_window_icon, render_movie_frame_crisp
 
 
 class GuideDialog(QDialog):

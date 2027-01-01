@@ -14,7 +14,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def _extract_safe_zip_func():
-    wiz_path = REPO_ROOT / "src" / "wilsung_ai" / "installer_wizard.py"
+    wiz_path = REPO_ROOT / "src" / "wirsung_ai" / "installer_wizard.py"
     src = wiz_path.read_text(encoding="utf-8")
     tree = ast.parse(src, filename=str(wiz_path))
     wanted = {"MAX_ZIP_FILES", "MAX_ZIP_UNCOMPRESSED_BYTES", "encode_powershell_command", "safe_extract_zip"}
@@ -64,11 +64,11 @@ class TestInstallerAndRepoAudit(unittest.TestCase):
 
             good_zip = tdp / "good.zip"
             with zipfile.ZipFile(good_zip, "w") as zf:
-                zf.writestr("WilsungAI.exe", b"MZ")
+                zf.writestr("WirsungAI.exe", b"MZ")
                 zf.writestr("assets/logo.png", b"PNG")
             count = safe_extract_zip(good_zip, tdp / "out_ok")
             self.assertEqual(count, 2)
-            self.assertTrue((tdp / "out_ok" / "WilsungAI.exe").exists())
+            self.assertTrue((tdp / "out_ok" / "WirsungAI.exe").exists())
 
     def test_python_ast_style_and_syntax(self) -> None:
         py_files = sorted((REPO_ROOT / "src").rglob("*.py")) + sorted((REPO_ROOT / "tests").rglob("*.py"))
@@ -110,8 +110,8 @@ class TestInstallerAndRepoAudit(unittest.TestCase):
     def test_brand_assets_and_retina_gifs_quality(self) -> None:
         from PIL import Image
 
-        logo_path = REPO_ROOT / "assets" / "wilsung_ai_logo.png"
-        ico_path = REPO_ROOT / "assets" / "wilsung_ai.ico"
+        logo_path = REPO_ROOT / "assets" / "wirsung_ai_logo.png"
+        ico_path = REPO_ROOT / "assets" / "wirsung_ai.ico"
         self.assertTrue(logo_path.exists())
         self.assertTrue(ico_path.exists())
         with Image.open(logo_path) as logo:

@@ -1,15 +1,17 @@
 import unittest
 
-from wilsung_ai.ui.notch_logic import (
+from wirsung_ai.ui.notch_logic import (
     DOCK_BREAKAWAY_THRESHOLD,
     DOCK_SNAP_THRESHOLD,
     HOVER_GHOST_DELAY_MS,
     INTERACTION_COOLDOWN_SEC,
     SmartGhostGuard,
+    compute_pop_bounce_scale,
     compute_pull_tension,
     compute_top_right_anchored_pos,
     compute_directional_wave_rect,
     compute_docked_position,
+    compute_elastic_notch_rect,
     compute_notch_dodge_target,
     compute_notch_flare,
     detect_snap_edge,
@@ -171,22 +173,22 @@ class TestNotchAndUx(unittest.TestCase):
         )
 
     def test_taskbar_title_is_concise_and_clean(self) -> None:
-        fresh = format_taskbar_title(118, "↗", False, "mg/dL", "Wilsung AI")
+        fresh = format_taskbar_title(118, "↗", False, "mg/dL", "Wirsung AI")
         self.assertEqual(fresh, "118 ↗ mg/dL")
         self.assertLessEqual(len(fresh), 14)
 
-        double_arr = format_taskbar_title(245, "↑↑", False, "mg/dL", "Wilsung AI")
+        double_arr = format_taskbar_title(245, "↑↑", False, "mg/dL", "Wirsung AI")
         self.assertEqual(double_arr, "245 ↑↑ mg/dL")
         self.assertLessEqual(len(double_arr), 15)
 
-        no_arr = format_taskbar_title(98, "", False, "mg/dL", "Wilsung AI")
+        no_arr = format_taskbar_title(98, "", False, "mg/dL", "Wirsung AI")
         self.assertEqual(no_arr, "98 mg/dL")
 
-        stale = format_taskbar_title(118, "→", True, "mg/dL", "Wilsung AI")
-        self.assertEqual(stale, "-- ? Wilsung AI")
+        stale = format_taskbar_title(118, "→", True, "mg/dL", "Wirsung AI")
+        self.assertEqual(stale, "-- ? Wirsung AI")
 
-        waiting = format_taskbar_title(None, "", False, "mg/dL", "Wilsung AI")
-        self.assertEqual(waiting, "Wilsung AI")
+        waiting = format_taskbar_title(None, "", False, "mg/dL", "Wirsung AI")
+        self.assertEqual(waiting, "Wirsung AI")
 
 
 
@@ -245,6 +247,39 @@ class TestNotchAndUx(unittest.TestCase):
 
         self.assertFalse(has_hidden_event_filters({"carb": True, "insulin": True}))
         self.assertTrue(has_hidden_event_filters({"carb": True, "insulin": False}))
+
+
+
+    def test_elastic_notch_stretch_pins_attached_edge_and_squeezes_sides(self) -> None:
+        tl, tt, tr, tb = compute_elastic_notch_rect(10.0, 0.0, 150.0, 44.0, "top", 1.0)
+        self.assertEqual(tt, 0.0)
+        self.assertGreater(tb, 44.0)
+        self.assertGreater(tl, 10.0)
+        self.assertLess(tr, 150.0)
+
+        rl, rt, rr, rb = compute_elastic_notch_rect(10.0, 20.0, 54.0, 160.0, "right", 1.0)
+        self.assertEqual(rr, 54.0)
+        self.assertLess(rl, 10.0)
+        self.assertGreater(rt, 20.0)
+        self.assertLess(rb, 160.0)
+
+        ll, lt, lr, lb = compute_elastic_notch_rect(0.0, 20.0, 44.0, 160.0, "left", 1.0)
+        self.assertEqual(ll, 0.0)
+        self.assertGreater(lr, 44.0)
+        self.assertGreater(lt, 20.0)
+        self.assertLess(lb, 160.0)
+
+    def test_pop_bounce_scale_shrinks_expands_and_settles(self) -> None:
+        sx0, sy0 = compute_pop_bounce_scale(0.0)
+        self.assertLess(sx0, 0.95)
+        self.assertLess(sy0, 0.95)
+
+        sxp, syp = compute_pop_bounce_scale(0.42)
+        self.assertGreater(sxp, 1.03)
+        self.assertGreater(syp, 1.03)
+
+        sx1, sy1 = compute_pop_bounce_scale(1.0)
+        self.assertEqual((sx1, sy1), (1.0, 1.0))
 
 
 if __name__ == "__main__":

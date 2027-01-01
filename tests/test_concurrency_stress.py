@@ -26,11 +26,11 @@ from pathlib import Path
 from typing import List
 from unittest.mock import patch
 
-from wilsung_ai.config_manager import ConfigManager
-from wilsung_ai.dexcom_service import DexcomService
-from wilsung_ai.ml_interface import MLDataGateway
-from wilsung_ai.security import SecretBox
-from wilsung_ai.storage import GlucoseStorage
+from wirsung_ai.config_manager import ConfigManager
+from wirsung_ai.dexcom_service import DexcomService
+from wirsung_ai.ml_interface import MLDataGateway
+from wirsung_ai.security import SecretBox
+from wirsung_ai.storage import GlucoseStorage
 
 
 class TestConcurrencyStress(unittest.TestCase):

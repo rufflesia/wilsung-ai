@@ -13,11 +13,12 @@ from PyQt6.QtGui import (
     QPen,
     QPixmap,
     QPolygonF,
+    QRadialGradient,
 )
 from PyQt6.QtWidgets import QWidget
 
-from wilsung_ai.analytics import aggregate_bar_buckets
-from wilsung_ai.i18n import I18nManager
+from wirsung_ai.analytics import aggregate_bar_buckets
+from wirsung_ai.i18n import I18nManager
 
 
 CHART_MODES = ["line_dots", "smooth_area", "dots_only", "step_bars"]
@@ -79,7 +80,7 @@ class GlucoseChartWidget(QWidget):
     def __init__(self, i18n: I18nManager, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.i18n = i18n
-        self.setMinimumHeight(132)
+        self.setMinimumHeight(138)
         self.setMouseTracking(True)
 
         self._readings: List[Dict[str, Any]] = []
@@ -102,6 +103,7 @@ class GlucoseChartWidget(QWidget):
         self._hovered_point: Optional[Tuple[QPointF, Dict[str, Any]]] = None
         self._hovered_bar: Optional[Tuple[QRectF, QPointF, Dict[str, Any]]] = None
         self._hovered_event: Optional[Tuple[QPointF, Dict[str, Any]]] = None
+        self._last_plot_rect: QRectF = QRectF()
 
         self._data_revision: int = 0
         self._static_cache: Optional[QPixmap] = None
@@ -170,7 +172,7 @@ class GlucoseChartWidget(QWidget):
             self._waves.append(
                 {
                     "start": now + idx * 0.20,
-                    "duration": 0.95,
+                    "duration": 0.85,
                     "color": color,
                 }
             )
@@ -193,14 +195,14 @@ class GlucoseChartWidget(QWidget):
 
     def _dot_radius_for_hours(self) -> float:
         if self._hours <= 1:
-            return 3.4
+            return 3.3
         if self._hours <= 3:
             return 2.6
         if self._hours <= 6:
             return 2.1
         if self._hours <= 12:
-            return 1.4
-        return 1.1
+            return 1.5
+        return 1.2
 
     def _event_is_visible(self, ev: Dict[str, Any]) -> bool:
         ev_type = str(ev.get("event_type", "health")).lower()
@@ -235,7 +237,7 @@ class GlucoseChartWidget(QWidget):
             if self._chart_mode == "step_bars":
                 best_dx = 16.0
                 for rect_b, top_pt, bucket in self._bar_items:
-                    hit_rect = rect_b.adjusted(-2.5, -14.0, 2.5, 4.0)
+                    hit_rect = rect_b.adjusted(-3.0, -14.0, 3.0, 4.0)
                     if hit_rect.contains(pos):
                         dx = abs(top_pt.x() - pos.x())
                         if dx < best_dx:
@@ -273,11 +275,13 @@ class GlucoseChartWidget(QWidget):
             self.update()
         super().leaveEvent(event)
 
-    def _build_smooth_path(self, seg: List[Tuple[QPointF, Dict[str, Any]]]) -> QPainterPath:
+    def _build_smooth_path(self, seg: List[Tuple[QPointF, Dict[str, Any]]], plot: QRectF) -> QPainterPath:
         path = QPainterPath(seg[0][0])
         if len(seg) == 2:
             path.lineTo(seg[1][0])
             return path
+        min_py = plot.top() + 2.0
+        max_py = plot.bottom() - 2.0
         for i in range(len(seg) - 1):
             p0 = seg[i][0]
             if i > 0:
@@ -289,9 +293,13 @@ class GlucoseChartWidget(QWidget):
                 p_next = seg[i + 2][0]
             else:
                 p_next = p1
-            c1 = QPointF(p0.x() + (p1.x() - p_prev.x()) / 6.0, p0.y() + (p1.y() - p_prev.y()) / 6.0)
-            c2 = QPointF(p1.x() - (p_next.x() - p0.x()) / 6.0, p1.y() - (p_next.y() - p0.y()) / 6.0)
-            path.cubicTo(c1, c2, p1)
+            lo_y = max(min_py, min(p0.y(), p1.y()) - 4.0)
+            hi_y = min(max_py, max(p0.y(), p1.y()) + 4.0)
+            c1_x = p0.x() + (p1.x() - p_prev.x()) / 6.0
+            c1_y = max(lo_y, min(hi_y, p0.y() + (p1.y() - p_prev.y()) / 6.0))
+            c2_x = p1.x() - (p_next.x() - p0.x()) / 6.0
+            c2_y = max(lo_y, min(hi_y, p1.y() - (p_next.y() - p0.y()) / 6.0))
+            path.cubicTo(QPointF(c1_x, c1_y), QPointF(c2_x, c2_y), p1)
         return path
 
     def _draw_event_shape(
@@ -401,6 +409,7 @@ class GlucoseChartWidget(QWidget):
 
         painter = QPainter(pix)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
         self._render_static_layer(painter, QRectF(0.0, 0.0, float(w), float(h)))
         painter.end()
 
@@ -412,18 +421,26 @@ class GlucoseChartWidget(QWidget):
         pad_l = 32.0
         pad_r = 12.0
         pad_t = 14.0
-        pad_b = 20.0
+        pad_b = 22.0
         plot = QRectF(
             rect.left() + pad_l,
             rect.top() + pad_t,
             max(10.0, rect.width() - pad_l - pad_r),
             max(10.0, rect.height() - pad_t - pad_b),
         )
+        self._last_plot_rect = plot
 
         bg_path = QPainterPath()
-        bg_path.addRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 14, 14)
-        painter.fillPath(bg_path, QColor(8, 18, 34, 210))
-        painter.setPen(QPen(QColor(253, 186, 18, 28), 1))
+        bg_path.addRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), 14.0, 14.0)
+        bg_grad = QLinearGradient(0, rect.top(), 0, rect.bottom())
+        bg_grad.setColorAt(0.0, QColor(9, 20, 38, 224))
+        bg_grad.setColorAt(1.0, QColor(6, 14, 28, 232))
+        painter.fillPath(bg_path, bg_grad)
+
+        border_grad = QLinearGradient(0, rect.top(), 0, rect.bottom())
+        border_grad.setColorAt(0.0, QColor(253, 186, 18, 42))
+        border_grad.setColorAt(1.0, QColor(148, 163, 184, 22))
+        painter.setPen(QPen(border_grad, 1.0))
         painter.drawPath(bg_path)
 
         values: List[int] = []
@@ -444,37 +461,75 @@ class GlucoseChartWidget(QWidget):
             return plot.bottom() - ratio * plot.height()
 
         y_180 = map_y(180)
+        y_125 = map_y(125)
         y_70 = map_y(70)
+
+        painter.save()
+        plot_clip = QPainterPath()
+        plot_clip.addRoundedRect(plot, 6.0, 6.0)
+        painter.setClipPath(plot_clip)
+
         band_rect = QRectF(plot.left(), y_180, plot.width(), max(1.0, y_70 - y_180))
-        painter.fillRect(band_rect, QColor(253, 186, 18, 20))
+        band_grad = QLinearGradient(0, y_180, 0, y_70)
+        band_grad.setColorAt(0.0, QColor(253, 186, 18, 26))
+        band_grad.setColorAt(0.5, QColor(253, 186, 18, 14))
+        band_grad.setColorAt(1.0, QColor(253, 186, 18, 26))
+        painter.fillRect(band_rect, band_grad)
 
         low_band = QRectF(plot.left(), y_70, plot.width(), max(1.0, plot.bottom() - y_70))
-        painter.fillRect(low_band, QColor(255, 69, 58, 16))
+        low_grad = QLinearGradient(0, y_70, 0, plot.bottom())
+        low_grad.setColorAt(0.0, QColor(255, 69, 58, 22))
+        low_grad.setColorAt(1.0, QColor(255, 69, 58, 8))
+        painter.fillRect(low_band, low_grad)
 
         high_band = QRectF(plot.left(), plot.top(), plot.width(), max(0.0, y_180 - plot.top()))
-        painter.fillRect(high_band, QColor(255, 69, 58, 10))
+        high_grad = QLinearGradient(0, plot.top(), 0, y_180)
+        high_grad.setColorAt(0.0, QColor(255, 69, 58, 6))
+        high_grad.setColorAt(1.0, QColor(255, 69, 58, 16))
+        painter.fillRect(high_band, high_grad)
 
-        dash_pen = QPen(QColor(176, 192, 214, 46), 1, Qt.PenStyle.DashLine)
-        label_font = QFont("DM Sans", 8)
+        mid_pen = QPen(QColor(176, 192, 214, 18), 0.8, Qt.PenStyle.DotLine)
+        painter.setPen(mid_pen)
+        painter.drawLine(QPointF(plot.left(), y_125), QPointF(plot.right(), y_125))
+
+        for frac in (0.25, 0.50, 0.75):
+            vx = plot.left() + plot.width() * frac
+            painter.drawLine(QPointF(vx, plot.top()), QPointF(vx, plot.bottom()))
+
+        painter.restore()
+
+        ref_pen_hi = QPen(QColor(253, 186, 18, 62), 1.0, Qt.PenStyle.DashLine)
+        ref_pen_lo = QPen(QColor(255, 105, 97, 68), 1.0, Qt.PenStyle.DashLine)
+        label_font = QFont("DM Sans", 8, QFont.Weight.DemiBold)
         painter.setFont(label_font)
 
-        for ref_val in (180, 70):
-            y_pos = map_y(ref_val)
-            painter.setPen(dash_pen)
-            painter.drawLine(QPointF(plot.left(), y_pos), QPointF(plot.right(), y_pos))
-            painter.setPen(QColor(190, 208, 230, 168))
-            painter.drawText(
-                QRectF(2, y_pos - 7, pad_l - 6, 14),
-                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-                str(ref_val),
-            )
+        painter.setPen(ref_pen_hi)
+        painter.drawLine(QPointF(plot.left(), y_180), QPointF(plot.right(), y_180))
+        painter.setPen(QColor(200, 214, 234, 178))
+        painter.drawText(
+            QRectF(2, y_180 - 7, pad_l - 6, 14),
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+            "180",
+        )
+
+        painter.setPen(ref_pen_lo)
+        painter.drawLine(QPointF(plot.left(), y_70), QPointF(plot.right(), y_70))
+        painter.setPen(QColor(200, 214, 234, 178))
+        painter.drawText(
+            QRectF(2, y_70 - 7, pad_l - 6, 14),
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+            "70",
+        )
+
+        painter.setPen(QPen(QColor(176, 192, 214, 26), 1.0))
+        painter.drawLine(QPointF(plot.left(), plot.bottom()), QPointF(plot.right(), plot.bottom()))
 
         self._points.clear()
         self._bar_items.clear()
         self._event_markers.clear()
 
         if not self._readings:
-            painter.setPen(QColor(176, 192, 214, 130))
+            painter.setPen(QColor(176, 192, 214, 140))
             painter.setFont(QFont("DM Sans", 9))
             painter.drawText(plot, Qt.AlignmentFlag.AlignCenter, self.i18n.t("no_data_range"))
             return
@@ -512,7 +567,7 @@ class GlucoseChartWidget(QWidget):
             for seg in segments:
                 if len(seg) >= 2:
                     if self._chart_mode == "smooth_area":
-                        line_path = self._build_smooth_path(seg)
+                        line_path = self._build_smooth_path(seg, plot)
                     else:
                         line_path = QPainterPath(seg[0][0])
                         for pt, _ in seg[1:]:
@@ -525,23 +580,38 @@ class GlucoseChartWidget(QWidget):
 
                     grad = QLinearGradient(0, plot.top(), 0, plot.bottom())
                     c_top = QColor(latest_color)
+                    c_mid = QColor(latest_color)
                     if self._chart_mode == "smooth_area":
-                        c_top.setAlpha(80)
+                        c_top.setAlpha(96)
+                        c_mid.setAlpha(32)
                     else:
-                        c_top.setAlpha(48)
+                        c_top.setAlpha(56)
+                        c_mid.setAlpha(18)
                     c_bot = QColor(latest_color)
                     c_bot.setAlpha(0)
                     grad.setColorAt(0.0, c_top)
+                    grad.setColorAt(0.55, c_mid)
                     grad.setColorAt(1.0, c_bot)
                     painter.fillPath(fill_path, grad)
 
+                    glow_c = QColor(latest_color)
                     if self._chart_mode == "smooth_area":
+                        glow_c.setAlpha(56)
                         line_color = QColor(latest_color)
-                        line_color.setAlpha(220)
-                        line_w = 2.0
+                        line_color.setAlpha(242)
+                        line_w = 2.15
                     else:
-                        line_color = QColor(248, 250, 252, 165)
-                        line_w = 1.6
+                        glow_c.setAlpha(36)
+                        line_color = QColor(248, 250, 252, 185)
+                        line_w = 1.65
+
+                    glow_pen = QPen(glow_c, line_w + 3.2)
+                    glow_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                    glow_pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+                    painter.setPen(glow_pen)
+                    painter.setBrush(Qt.BrushStyle.NoBrush)
+                    painter.drawPath(line_path)
+
                     line_pen = QPen(line_color, line_w)
                     line_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
                     line_pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
@@ -557,7 +627,7 @@ class GlucoseChartWidget(QWidget):
             else:
                 max_slots = 24
             slot_pitch = plot.width() / float(max(12, max_slots))
-            bar_w = max(3.6, min(9.5, slot_pitch * 0.68))
+            bar_w = max(3.8, min(9.8, slot_pitch * 0.68))
 
             for bucket in buckets:
                 x_ratio = (float(bucket["center_epoch"]) - start_ts) / span_x
@@ -571,61 +641,85 @@ class GlucoseChartWidget(QWidget):
                 base_c = get_glucose_color(int(round(avg_v)))
                 b_grad = QLinearGradient(0, bar_rect.top(), 0, bar_rect.bottom())
                 top_c = QColor(base_c)
-                top_c.setAlpha(215)
+                top_c.setAlpha(228)
+                mid_c = QColor(base_c)
+                mid_c.setAlpha(128)
                 bot_c = QColor(base_c)
-                bot_c.setAlpha(45)
+                bot_c.setAlpha(38)
                 b_grad.setColorAt(0.0, top_c)
+                b_grad.setColorAt(0.55, mid_c)
                 b_grad.setColorAt(1.0, bot_c)
 
-                b_path = _top_rounded_rect_path(bar_rect, min(3.0, bar_w / 2.0))
+                b_path = _top_rounded_rect_path(bar_rect, min(3.2, bar_w / 2.0))
                 painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(b_grad)
                 painter.drawPath(b_path)
 
+                edge_c = QColor(base_c)
+                edge_c.setAlpha(85)
+                painter.setPen(QPen(edge_c, 0.8))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawPath(b_path)
+
                 cap_c = QColor(base_c)
-                cap_c.setAlpha(245)
-                painter.setPen(QPen(cap_c, 1.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                cap_c.setAlpha(255)
+                painter.setPen(QPen(cap_c, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
                 painter.drawLine(
-                    QPointF(bar_rect.left() + 1.0, bar_rect.top() + 0.8),
-                    QPointF(bar_rect.right() - 1.0, bar_rect.top() + 0.8),
+                    QPointF(bar_rect.left() + 1.0, bar_rect.top() + 0.9),
+                    QPointF(bar_rect.right() - 1.0, bar_rect.top() + 0.9),
                 )
 
                 if int(bucket["count"]) > 1 and (float(bucket["max_value"]) - float(bucket["min_value"])) >= 12.0:
                     y_hi = map_y(float(bucket["max_value"]))
                     y_lo = map_y(float(bucket["min_value"]))
-                    whisker_pen = QPen(QColor(248, 250, 252, 85), 1.1)
+                    whisker_pen = QPen(QColor(248, 250, 252, 105), 1.1)
                     painter.setPen(whisker_pen)
                     painter.drawLine(QPointF(bx, y_hi), QPointF(bx, y_lo))
+                    painter.drawLine(QPointF(bx - 1.8, y_hi), QPointF(bx + 1.8, y_hi))
+                    painter.drawLine(QPointF(bx - 1.8, y_lo), QPointF(bx + 1.8, y_lo))
 
                 self._bar_items.append((bar_rect, QPointF(bx, by), bucket))
 
         dot_radius = self._dot_radius_for_hours()
         if self._chart_mode == "dots_only":
-            dot_radius = dot_radius + 0.45
+            dot_radius = dot_radius + 0.5
 
         last_idx = len(self._points) - 1
         last_drawn_x = -9999.0
         min_dot_dx = 0.0
         if self._hours >= 12:
-            min_dot_dx = 2.0
+            min_dot_dx = 2.1
         for idx, (pt, r) in enumerate(self._points):
             c = get_glucose_color(int(r["value"]))
             if idx == last_idx:
                 if self._chart_mode != "step_bars":
-                    halo = QColor(c)
-                    halo.setAlpha(75)
+                    beacon_grad = QRadialGradient(pt, 8.5)
+                    b_in = QColor(c)
+                    b_in.setAlpha(115)
+                    b_out = QColor(c)
+                    b_out.setAlpha(0)
+                    beacon_grad.setColorAt(0.0, b_in)
+                    beacon_grad.setColorAt(1.0, b_out)
                     painter.setPen(Qt.PenStyle.NoPen)
-                    painter.setBrush(halo)
-                    painter.drawEllipse(pt, 5.8, 5.8)
+                    painter.setBrush(beacon_grad)
+                    painter.drawEllipse(pt, 8.5, 8.5)
+
+                    painter.setPen(QPen(QColor(248, 250, 252, 225), 1.3))
                     painter.setBrush(c)
-                    painter.drawEllipse(pt, 3.2, 3.2)
+                    painter.drawEllipse(pt, 3.4, 3.4)
             elif self._chart_mode != "step_bars":
                 if self._chart_mode == "smooth_area" and self._hours >= 12:
                     continue
                 if min_dot_dx > 0.0 and (pt.x() - last_drawn_x) < min_dot_dx:
                     continue
                 last_drawn_x = pt.x()
-                painter.setPen(Qt.PenStyle.NoPen)
+                if self._chart_mode == "dots_only":
+                    aura = QColor(c)
+                    aura.setAlpha(46)
+                    painter.setPen(Qt.PenStyle.NoPen)
+                    painter.setBrush(aura)
+                    painter.drawEllipse(pt, dot_radius + 1.8, dot_radius + 1.8)
+                painter.setPen(QPen(QColor(8, 18, 34, 210), 0.9))
                 painter.setBrush(c)
                 painter.drawEllipse(pt, dot_radius, dot_radius)
 
@@ -668,15 +762,15 @@ class GlucoseChartWidget(QWidget):
             self._event_markers.append((ep_pt, ev))
             self._draw_event_shape(painter, ep_pt, ev, False)
 
-        painter.setPen(QColor(186, 204, 226, 152))
-        painter.setFont(label_font)
+        painter.setPen(QColor(186, 204, 226, 158))
+        painter.setFont(QFont("DM Sans", 8))
         start_label = datetime.fromtimestamp(start_ts).strftime("%H:%M")
         mid_label = datetime.fromtimestamp(start_ts + span_x / 2.0).strftime("%H:%M")
         end_label = datetime.fromtimestamp(now_ts).strftime("%H:%M")
 
-        painter.drawText(QRectF(plot.left(), plot.bottom() + 3, 42, 14), Qt.AlignmentFlag.AlignLeft, start_label)
-        painter.drawText(QRectF(plot.center().x() - 21, plot.bottom() + 3, 42, 14), Qt.AlignmentFlag.AlignCenter, mid_label)
-        painter.drawText(QRectF(plot.right() - 42, plot.bottom() + 3, 42, 14), Qt.AlignmentFlag.AlignRight, end_label)
+        painter.drawText(QRectF(plot.left(), plot.bottom() + 4, 44, 14), Qt.AlignmentFlag.AlignLeft, start_label)
+        painter.drawText(QRectF(plot.center().x() - 22, plot.bottom() + 4, 44, 14), Qt.AlignmentFlag.AlignCenter, mid_label)
+        painter.drawText(QRectF(plot.right() - 44, plot.bottom() + 4, 44, 14), Qt.AlignmentFlag.AlignRight, end_label)
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
@@ -696,15 +790,17 @@ class GlucoseChartWidget(QWidget):
                 if 0.0 <= elapsed <= w["duration"]:
                     prog = elapsed / w["duration"]
                     eased = 1.0 - math.pow(1.0 - prog, 2.2)
-                    wave_r = 4.2 + eased * 10.5
+                    wave_r = 3.6 + eased * 6.0
                     alpha = int(max(0.0, (1.0 - prog) * 185.0))
                     wc = QColor(w["color"])
                     wc.setAlpha(alpha)
-                    painter.setPen(QPen(wc, 1.5))
+                    painter.setPen(QPen(wc, 1.4))
                     painter.setBrush(Qt.BrushStyle.NoBrush)
                     painter.drawEllipse(last_pt, wave_r, wave_r)
 
         rect = QRectF(self.rect())
+        plot = self._last_plot_rect
+
         if self._hovered_event is not None:
             h_pt, h_ev = self._hovered_event
             ev_type = str(h_ev.get("event_type", "health")).lower()
@@ -716,9 +812,13 @@ class GlucoseChartWidget(QWidget):
             b_rect, b_top, bucket = self._hovered_bar
             avg_v = float(bucket["avg_value"])
             h_color = get_glucose_color(int(round(avg_v)))
-            hi_path = _top_rounded_rect_path(b_rect, min(3.0, b_rect.width() / 2.0))
-            painter.setPen(QPen(QColor(248, 250, 252, 220), 1.2))
-            painter.setBrush(QColor(255, 255, 255, 36))
+            if plot.isValid():
+                cross_pen = QPen(QColor(248, 250, 252, 48), 1.0, Qt.PenStyle.DashLine)
+                painter.setPen(cross_pen)
+                painter.drawLine(QPointF(b_top.x(), plot.top()), QPointF(b_top.x(), plot.bottom()))
+            hi_path = _top_rounded_rect_path(b_rect, min(3.2, b_rect.width() / 2.0))
+            painter.setPen(QPen(QColor(248, 250, 252, 230), 1.25))
+            painter.setBrush(QColor(255, 255, 255, 42))
             painter.drawPath(hi_path)
             if int(bucket["count"]) > 1:
                 t1 = datetime.fromtimestamp(int(bucket["start_epoch"])).strftime("%H:%M")
@@ -733,9 +833,18 @@ class GlucoseChartWidget(QWidget):
         elif self._hovered_point is not None:
             h_pt, h_r = self._hovered_point
             h_color = get_glucose_color(int(h_r["value"]))
-            painter.setPen(QPen(QColor(248, 250, 252, 220), 1.5))
+            if plot.isValid():
+                cross_pen = QPen(QColor(248, 250, 252, 52), 1.0, Qt.PenStyle.DashLine)
+                painter.setPen(cross_pen)
+                painter.drawLine(QPointF(h_pt.x(), plot.top()), QPointF(h_pt.x(), plot.bottom()))
+            aura = QColor(h_color)
+            aura.setAlpha(72)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(aura)
+            painter.drawEllipse(h_pt, 7.2, 7.2)
+            painter.setPen(QPen(QColor(248, 250, 252, 235), 1.5))
             painter.setBrush(h_color)
-            painter.drawEllipse(h_pt, 4.5, 4.5)
+            painter.drawEllipse(h_pt, 4.2, 4.2)
             t_str = datetime.fromtimestamp(int(h_r["epoch"])).strftime("%H:%M")
             tip_text = f"{h_r['value']} mg/dL · {t_str}"
             self._draw_tooltip(painter, rect, h_pt, tip_text, h_color)
@@ -751,19 +860,23 @@ class GlucoseChartWidget(QWidget):
         tip_font = QFont("DM Sans", 8, QFont.Weight.DemiBold)
         painter.setFont(tip_font)
         fm = painter.fontMetrics()
-        tip_w = fm.horizontalAdvance(text) + 16
-        tip_h = 22
+        tip_w = fm.horizontalAdvance(text) + 18
+        tip_h = 23
 
         tx = max(6.0, min(bounds.width() - tip_w - 6.0, anchor.x() - tip_w / 2.0))
-        ty = anchor.y() - tip_h - 10.0
+        ty = anchor.y() - tip_h - 11.0
         if ty < 4.0:
-            ty = anchor.y() + 10.0
+            ty = anchor.y() + 11.0
 
         tip_rect = QRectF(tx, ty, tip_w, tip_h)
+        shadow_path = QPainterPath()
+        shadow_path.addRoundedRect(tip_rect.translated(0.0, 2.0), 8.5, 8.5)
+        painter.fillPath(shadow_path, QColor(2, 6, 16, 130))
+
         tip_path = QPainterPath()
-        tip_path.addRoundedRect(tip_rect, 8, 8)
-        painter.fillPath(tip_path, QColor(11, 23, 42, 245))
-        painter.setPen(QPen(border_color, 1.1))
+        tip_path.addRoundedRect(tip_rect, 8.5, 8.5)
+        painter.fillPath(tip_path, QColor(12, 25, 46, 248))
+        painter.setPen(QPen(border_color, 1.15))
         painter.drawPath(tip_path)
         painter.setPen(QColor("#F8FAFC"))
         painter.drawText(tip_rect, Qt.AlignmentFlag.AlignCenter, text)

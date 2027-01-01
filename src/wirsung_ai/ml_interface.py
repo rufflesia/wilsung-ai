@@ -3,7 +3,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
-from wilsung_ai.storage import GlucoseStorage
+from wirsung_ai.storage import GlucoseStorage
 
 
 @dataclass(frozen=True)

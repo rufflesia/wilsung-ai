@@ -1,22 +1,22 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "0.3.0"
+  #define MyAppVersion "0.4.0"
 #endif
-#define MyAppName "Wilsung AI"
-#define MyAppPublisher "Wilsung AI"
-#define MyAppExeName "WilsungAI.exe"
+#define MyAppName "Wirsung AI"
+#define MyAppPublisher "Wirsung AI"
+#define MyAppExeName "WirsungAI.exe"
 
 [Setup]
 AppId={{8F6C4B12-9A3E-4D1F-B28A-6D4E1B22A901}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-DefaultDirName={localappdata}\WilsungAI
+DefaultDirName={localappdata}\WirsungAI
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=..\..\dist
-OutputBaseFilename=WilsungAI-v{#MyAppVersion}-Windows-Setup
-SetupIconFile=..\..\assets\wilsung_ai.ico
+OutputBaseFilename=WirsungAI-v{#MyAppVersion}-Windows-Setup
+SetupIconFile=..\..\assets\wirsung_ai.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2/max
 SolidCompression=yes
@@ -31,10 +31,10 @@ Name: "french"; MessagesFile: "compiler:Languages\French.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
-Name: "autostart"; Description: "Start Wilsung AI automatically in background on login"; GroupDescription: "Startup:"
+Name: "autostart"; Description: "Start Wirsung AI automatically in background on login"; GroupDescription: "Startup:"
 
 [Files]
-Source: "..\..\dist\WilsungAI\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\..\dist\WirsungAI\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"
@@ -42,7 +42,7 @@ Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "WilsungAI"; ValueData: """{app}\{#MyAppExeName}"""; Flags: uninsdeletevalue; Tasks: autostart
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "WirsungAI"; ValueData: """{app}\{#MyAppExeName}"""; Flags: uninsdeletevalue; Tasks: autostart
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent

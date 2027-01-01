@@ -1,3 +1,4 @@
+import math
 from typing import Dict, Optional, Tuple
 
 
@@ -9,6 +10,8 @@ INTERACTION_COOLDOWN_SEC = 3.0
 POINTER_STILLNESS_PX = 4
 GHOST_OPACITY = 0.16
 NOTCH_FLARE_PX = 12.0
+ELASTIC_STRETCH_MAX_PX = 9.5
+ELASTIC_SQUEEZE_MAX_PX = 5.0
 
 
 def clamp_int(value: int, low: int, high: int) -> int:
@@ -108,6 +111,74 @@ def compute_pull_tension(
     return round(ratio, 3)
 
 
+def compute_elastic_notch_rect(
+    base_left: float,
+    base_top: float,
+    base_right: float,
+    base_bottom: float,
+    dock_edge: Optional[str],
+    tension: float,
+    max_stretch: float = ELASTIC_STRETCH_MAX_PX,
+    max_squeeze: float = ELASTIC_SQUEEZE_MAX_PX,
+) -> Tuple[float, float, float, float]:
+    t = max(0.0, min(1.0, float(tension)))
+    if dock_edge is None or t <= 0.001:
+        return base_left, base_top, base_right, base_bottom
+
+    eased = 1.0 - math.pow(1.0 - t, 1.65)
+    stretch = eased * float(max_stretch)
+    w = max(1.0, base_right - base_left)
+    h = max(1.0, base_bottom - base_top)
+
+    if dock_edge == "top":
+        squeeze = min(eased * float(max_squeeze), w * 0.10)
+        return (
+            base_left + squeeze,
+            base_top,
+            base_right - squeeze,
+            base_bottom + stretch,
+        )
+    if dock_edge == "left":
+        squeeze = min(eased * float(max_squeeze), h * 0.09)
+        return (
+            base_left,
+            base_top + squeeze,
+            base_right + stretch,
+            base_bottom - squeeze,
+        )
+    if dock_edge == "right":
+        squeeze = min(eased * float(max_squeeze), h * 0.09)
+        return (
+            base_left - stretch,
+            base_top + squeeze,
+            base_right,
+            base_bottom - squeeze,
+        )
+    return base_left, base_top, base_right, base_bottom
+
+
+def compute_pop_bounce_scale(progress: float) -> Tuple[float, float]:
+    t = max(0.0, min(1.0, float(progress)))
+
+    def smoothstep(u: float) -> float:
+        return u * u * (3.0 - 2.0 * u)
+
+    if t <= 0.42:
+        u = smoothstep(t / 0.42)
+        sx = 0.91 + (1.055 - 0.91) * u
+        sy = 0.89 + (1.045 - 0.89) * u
+        return round(sx, 4), round(sy, 4)
+    if t <= 0.76:
+        u = smoothstep((t - 0.42) / 0.34)
+        sx = 1.055 + (0.988 - 1.055) * u
+        sy = 1.045 + (0.992 - 1.045) * u
+        return round(sx, 4), round(sy, 4)
+    u = smoothstep((t - 0.76) / 0.24)
+    sx = 0.988 + (1.0 - 0.988) * u
+    sy = 0.992 + (1.0 - 0.992) * u
+    return round(sx, 4), round(sy, 4)
+
+
 def should_undock_from_edge(
     edge: str,
     cursor_x: int,
@@ -188,7 +259,7 @@ def compute_directional_wave_rect(
     offset: float,
     dock_edge: Optional[str],
 ) -> Tuple[float, float, float, float]:
-    side_spread = offset * 0.48
+    side_spread = offset * 0.34
     if dock_edge == "top":
         return (
             card_left - side_spread,

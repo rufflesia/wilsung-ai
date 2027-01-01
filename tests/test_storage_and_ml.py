@@ -4,8 +4,8 @@ import unittest
 from datetime import datetime
 from pathlib import Path
 
-from wilsung_ai.ml_interface import MLDataGateway
-from wilsung_ai.storage import GlucoseStorage
+from wirsung_ai.ml_interface import MLDataGateway
+from wirsung_ai.storage import GlucoseStorage
 
 
 class TestStorageAndML(unittest.TestCase):

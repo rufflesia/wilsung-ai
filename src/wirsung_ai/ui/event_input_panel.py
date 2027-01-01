@@ -16,8 +16,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from wilsung_ai.i18n import I18nManager
-from wilsung_ai.storage import GlucoseStorage
+from wirsung_ai.i18n import I18nManager
+from wirsung_ai.storage import GlucoseStorage
 
 
 CATEGORY_SPECS: Dict[str, Dict[str, Any]] = {

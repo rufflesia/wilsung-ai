@@ -59,7 +59,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from wilsung_ai.branding import (
+from wirsung_ai.branding import (
     APP_NAME,
     APP_TAGLINE,
     APP_USER_MODEL_ID,
@@ -70,27 +70,27 @@ from wilsung_ai.branding import (
     SINGLE_INSTANCE_MUTEX,
     SINGLE_INSTANCE_SERVER,
 )
-from wilsung_ai.config_manager import ConfigManager
-from wilsung_ai.dexcom_service import DexcomService
-from wilsung_ai.i18n import I18nManager
-from wilsung_ai.paths import get_assets_dir, get_data_dir, get_dictionary_path
-from wilsung_ai.security import load_or_create_ipc_token, write_restricted_bytes
-from wilsung_ai.ui.chart_widget import (
+from wirsung_ai.config_manager import ConfigManager
+from wirsung_ai.dexcom_service import DexcomService
+from wirsung_ai.i18n import I18nManager
+from wirsung_ai.paths import get_assets_dir, get_data_dir, get_dictionary_path
+from wirsung_ai.security import load_or_create_ipc_token, write_restricted_bytes
+from wirsung_ai.ui.chart_widget import (
     CHART_MODES,
     GlucoseChartWidget,
     get_glucose_color,
     get_wave_color,
     is_glucose_normal,
 )
-from wilsung_ai.ui.event_input_panel import EventInputPanel
-from wilsung_ai.ui.guide_dialog import GuideDialog
-from wilsung_ai.ui.hidpi import (
+from wirsung_ai.ui.event_input_panel import EventInputPanel
+from wirsung_ai.ui.guide_dialog import GuideDialog
+from wirsung_ai.ui.hidpi import (
     build_crisp_window_icon,
     configure_hidpi_app,
     set_window_click_through,
 )
-from wilsung_ai.ui.login_dialog import LoginDialog
-from wilsung_ai.ui.notch_logic import (
+from wirsung_ai.ui.login_dialog import LoginDialog
+from wirsung_ai.ui.notch_logic import (
     GHOST_OPACITY,
     HOVER_GHOST_DELAY_MS,
     NOTCH_DODGE_DELAY_MS,
@@ -99,8 +99,10 @@ from wilsung_ai.ui.notch_logic import (
     clamp_int,
     compute_directional_wave_rect,
     compute_docked_position,
+    compute_elastic_notch_rect,
     compute_notch_dodge_target,
     compute_notch_flare,
+    compute_pop_bounce_scale,
     compute_pull_tension,
     compute_top_right_anchored_pos,
     detect_snap_edge,
@@ -108,8 +110,8 @@ from wilsung_ai.ui.notch_logic import (
     has_hidden_event_filters,
     should_undock_from_edge,
 )
-from wilsung_ai.ui.settings_dialog import SettingsDialog
-from wilsung_ai.ui.smooth_drawer import SmoothDrawer
+from wirsung_ai.ui.settings_dialog import SettingsDialog
+from wirsung_ai.ui.smooth_drawer import SmoothDrawer
 
 if sys.platform == "win32":
     import winreg
@@ -123,16 +125,17 @@ BASE_DIR = get_data_dir()
 DICTIONARY_FILE = get_dictionary_path()
 ASSETS_DIR = get_assets_dir()
 ASSETS_GUIDES_DIR = ASSETS_DIR / "guides"
-APP_ICON_FILE = ASSETS_DIR / "wilsung_ai.ico"
-APP_LOGO_PNG = ASSETS_DIR / "wilsung_ai_logo.png"
+APP_ICON_FILE = ASSETS_DIR / "wirsung_ai.ico"
+APP_LOGO_PNG = ASSETS_DIR / "wirsung_ai_logo.png"
 
 STATE_FILE = BASE_DIR / "widget_state.json"
 CONFIG_FILE = BASE_DIR / "config.json"
-LOCK_FILE = BASE_DIR / "wilsung_ai.lock"
+LOCK_FILE = BASE_DIR / "wirsung_ai.lock"
 
 STALE_MINUTES = 15
 MAX_OUTER_WAVES = 6
 MAX_IPC_PAYLOAD_BYTES = 128
+ELASTIC_RESERVE_PX = 10
 OPACITY_PRESETS = [1.0, 0.85, 0.70, 0.55, 0.40]
 COMPACT_FONT_PRESETS = [14, 18, 22, 28, 34]
 AVG_PERIOD_KEYS = ("3d", "7d", "30d", "90d", "365d")
@@ -217,7 +220,7 @@ def set_autostart(enabled: bool) -> bool:
                 desktop_file.parent.mkdir(parents=True, exist_ok=True)
                 icon_val = str(APP_LOGO_PNG)
                 if not APP_LOGO_PNG.exists():
-                    icon_val = "wilsung-ai"
+                    icon_val = "wirsung-ai"
                 content = (
                     "[Desktop Entry]\n"
                     "Type=Application\n"
@@ -333,6 +336,59 @@ def build_notch_path(
     max_r = min(radius, w / 2.0, h / 2.0)
     path = QPainterPath()
     path.addRoundedRect(rect, max_r, max_r)
+    return path
+
+
+def build_free_edge_highlight_path(
+    rect: QRectF,
+    dock_edge: Optional[str],
+    radius: float,
+    flare: float = NOTCH_FLARE_PX,
+) -> QPainterPath:
+    x0 = rect.left()
+    y0 = rect.top()
+    x1 = rect.right()
+    y1 = rect.bottom()
+    w = max(1.0, rect.width())
+    h = max(1.0, rect.height())
+    path = QPainterPath()
+
+    if dock_edge == "top":
+        f = compute_notch_flare(w, h, "top", flare)
+        inner_w = max(2.0, w - 2.0 * f)
+        r = min(radius, inner_w * 0.45, max(1.0, h - f) * 0.88)
+        path.moveTo(x1 - f, y1 - r)
+        if r > 0.0:
+            path.arcTo(QRectF(x1 - f - 2.0 * r, y1 - 2.0 * r, 2.0 * r, 2.0 * r), 0.0, -90.0)
+        path.lineTo(x0 + f + r, y1)
+        if r > 0.0:
+            path.arcTo(QRectF(x0 + f, y1 - 2.0 * r, 2.0 * r, 2.0 * r), 270.0, -90.0)
+        return path
+
+    if dock_edge == "left":
+        f = compute_notch_flare(w, h, "left", flare)
+        inner_h = max(2.0, h - 2.0 * f)
+        r = min(radius, inner_h * 0.45, max(1.0, w - f) * 0.88)
+        path.moveTo(x1 - r, y0 + f)
+        if r > 0.0:
+            path.arcTo(QRectF(x1 - 2.0 * r, y0 + f, 2.0 * r, 2.0 * r), 90.0, -90.0)
+        path.lineTo(x1, y1 - f - r)
+        if r > 0.0:
+            path.arcTo(QRectF(x1 - 2.0 * r, y1 - f - 2.0 * r, 2.0 * r, 2.0 * r), 0.0, -90.0)
+        return path
+
+    if dock_edge == "right":
+        f = compute_notch_flare(w, h, "right", flare)
+        inner_h = max(2.0, h - 2.0 * f)
+        r = min(radius, inner_h * 0.45, max(1.0, w - f) * 0.88)
+        path.moveTo(x0 + r, y1 - f)
+        if r > 0.0:
+            path.arcTo(QRectF(x0, y1 - f - 2.0 * r, 2.0 * r, 2.0 * r), 270.0, -90.0)
+        path.lineTo(x0, y0 + f + r)
+        if r > 0.0:
+            path.arcTo(QRectF(x0, y0 + f, 2.0 * r, 2.0 * r), 180.0, -90.0)
+        return path
+
     return path
 
 
@@ -643,7 +699,7 @@ class BrandCardFrame(QFrame):
 
     def set_pull_tension(self, tension: float) -> None:
         clamped = max(0.0, min(1.0, float(tension)))
-        if abs(clamped - self._pull_tension) > 0.01:
+        if abs(clamped - self._pull_tension) > 0.008:
             self._pull_tension = clamped
             self.update()
 
@@ -651,22 +707,47 @@ class BrandCardFrame(QFrame):
     def corner_radius(self) -> float:
         return self._corner_radius
 
-    def paintEvent(self, event) -> None:
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-
+    def base_visual_rect(self) -> QRectF:
         l_adj = 0.5
         t_adj = 0.5
         r_adj = -0.5
         b_adj = -0.5
+        res = float(ELASTIC_RESERVE_PX)
         if self._dock_edge == "top":
             t_adj = 0.0
+            b_adj = -res
         elif self._dock_edge == "left":
             l_adj = 0.0
+            r_adj = -res
         elif self._dock_edge == "right":
+            l_adj = res
             r_adj = 0.0
+        return QRectF(self.rect()).adjusted(l_adj, t_adj, r_adj, b_adj)
 
-        rect = QRectF(self.rect()).adjusted(l_adj, t_adj, r_adj, b_adj)
+    def visual_rect(self) -> QRectF:
+        base = self.base_visual_rect()
+        if self._dock_edge is None or self._pull_tension <= 0.001:
+            return base
+        el, et, er, eb = compute_elastic_notch_rect(
+            base.left(),
+            base.top(),
+            base.right(),
+            base.bottom(),
+            self._dock_edge,
+            self._pull_tension,
+        )
+        return QRectF(el, et, max(4.0, er - el), max(4.0, eb - et))
+
+    def visual_rect_in_parent(self) -> QRectF:
+        vr = self.visual_rect()
+        off = self.pos()
+        return vr.translated(float(off.x()), float(off.y()))
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        rect = self.visual_rect()
         clip_path = build_notch_path(rect, self._dock_edge, self._corner_radius)
 
         bg_grad = QLinearGradient(0, rect.top(), 0, rect.bottom())
@@ -679,7 +760,7 @@ class BrandCardFrame(QFrame):
 
         origin = QPointF(72.0, 68.0)
         if self.height() < 120 or self._dock_edge is not None:
-            origin = QPointF(self.width() * 0.5, self.height() * 0.5)
+            origin = QPointF(rect.center().x(), rect.center().y())
 
         bloom = QRadialGradient(origin, 125.0)
         c_in = QColor(self._ambient_color)
@@ -704,23 +785,30 @@ class BrandCardFrame(QFrame):
             painter.setClipRect(QRectF(0.0, 0.0, max(0.0, float(self.width()) - 1.0), float(self.height())))
 
         border_grad = QLinearGradient(0, rect.top(), 0, rect.bottom())
-        if self._pull_tension > 0.05:
-            top_border = QColor("#FFD23F")
-            bot_border = QColor("#FDBA12")
-            top_border.setAlpha(int(round(90.0 + self._pull_tension * 155.0)))
-            bot_border.setAlpha(int(round(55.0 + self._pull_tension * 155.0)))
-            pen_w = 1.15 + self._pull_tension * 1.1
-        else:
-            top_border = QColor(self._ambient_color)
-            top_border.setAlpha(80)
-            bot_border = QColor(176, 192, 214, 30)
-            pen_w = 1.15
-
+        top_border = QColor(self._ambient_color)
+        top_border.setAlpha(80)
         border_grad.setColorAt(0.0, top_border)
-        border_grad.setColorAt(1.0, bot_border)
-        painter.setPen(QPen(border_grad, pen_w))
+        border_grad.setColorAt(1.0, QColor(176, 192, 214, 30))
+        painter.setPen(QPen(border_grad, 1.15))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawPath(clip_path)
+
+        if self._dock_edge is not None and self._pull_tension > 0.03:
+            t_glow = self._pull_tension
+            rim_path = build_free_edge_highlight_path(rect, self._dock_edge, self._corner_radius)
+
+            outer_glow = QColor("#FDBA12")
+            outer_glow.setAlpha(int(round(45.0 + t_glow * 90.0)))
+            glow_pen = QPen(outer_glow, 3.2 + t_glow * 3.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            painter.setPen(glow_pen)
+            painter.drawPath(rim_path)
+
+            core_gold = QColor("#FFD23F")
+            core_gold.setAlpha(int(round(110.0 + t_glow * 145.0)))
+            core_pen = QPen(core_gold, 1.6 + t_glow * 2.1, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            painter.setPen(core_pen)
+            painter.drawPath(rim_path)
+
         painter.restore()
 
 
@@ -782,6 +870,11 @@ class GlucoseWidget(QWidget):
         self._morph_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._morph_anim.valueChanged.connect(self._on_morph_tick)
         self._morph_anim.finished.connect(self._on_morph_finished)
+
+        self._pop_bounce_state: Optional[Dict[str, Any]] = None
+        self._pop_bounce_anim = QVariantAnimation(self)
+        self._pop_bounce_anim.valueChanged.connect(self._on_pop_bounce_tick)
+        self._pop_bounce_anim.finished.connect(self._on_pop_bounce_finished)
 
         self._compact_controls_revealed: bool = False
 
@@ -931,6 +1024,47 @@ class GlucoseWidget(QWidget):
         self.root_layout.activate()
         self.outer_layout.activate()
         self.adjustSize()
+
+    def _cancel_pop_bounce(self) -> None:
+        self._pop_bounce_anim.stop()
+        if self._pop_bounce_state is not None:
+            self._pop_bounce_state = None
+            if self._morph_state is None:
+                self.card.show()
+            self.update()
+
+    def _start_pop_bounce(self) -> None:
+        self._cancel_pop_bounce()
+        if self._morph_state is not None:
+            return
+        self.card.show()
+        pill_pix = self.card.grab()
+        if pill_pix.isNull():
+            return
+        self._pop_bounce_state = {
+            "pix": pill_pix,
+            "rect": QRectF(self.card.geometry()),
+            "progress": 0.0,
+        }
+        self.card.hide()
+        self._pop_bounce_anim.stop()
+        self._pop_bounce_anim.setDuration(240)
+        self._pop_bounce_anim.setStartValue(0.0)
+        self._pop_bounce_anim.setEndValue(1.0)
+        self._pop_bounce_anim.start()
+
+    def _on_pop_bounce_tick(self, value: Any) -> None:
+        if self._pop_bounce_state is not None:
+            self._pop_bounce_state["progress"] = float(value)
+            self.update()
+
+    def _on_pop_bounce_finished(self) -> None:
+        if self._pop_bounce_state is not None:
+            self._pop_bounce_state = None
+            if self._morph_state is None:
+                self.card.show()
+            self._invalidate_shadow_cache()
+            self.update()
 
     def _current_screen(self, ref_point: Optional[QPoint] = None):
         if ref_point is not None:
@@ -1515,7 +1649,7 @@ class GlucoseWidget(QWidget):
             self._outer_waves.append(
                 {
                     "start": now + idx * 0.19,
-                    "duration": 0.92,
+                    "duration": 0.86,
                     "color": color,
                     "phase": idx * 2.1,
                 }
@@ -1581,6 +1715,20 @@ class GlucoseWidget(QWidget):
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawPath(card_path)
 
+    def _paint_pop_bounce_frame(self, painter: QPainter, state: Dict[str, Any]) -> None:
+        pix: QPixmap = state["pix"]
+        rect: QRectF = state["rect"]
+        sx, sy = compute_pop_bounce_scale(float(state["progress"]))
+        cx = rect.center().x()
+        cy = rect.center().y()
+        scaled_w = rect.width() * sx
+        scaled_h = rect.height() * sy
+        target = QRectF(cx - scaled_w / 2.0, cy - scaled_h / 2.0, scaled_w, scaled_h)
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        painter.drawPixmap(target, pix, QRectF(0.0, 0.0, float(pix.width()), float(pix.height())))
+        painter.restore()
+
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -1589,11 +1737,15 @@ class GlucoseWidget(QWidget):
             self._paint_morph_frame(painter, self._morph_state)
             return
 
-        card_rect = QRectF(self.card.geometry())
+        if self._pop_bounce_state is not None:
+            self._paint_pop_bounce_frame(painter, self._pop_bounce_state)
+            return
+
+        card_rect = self.card.visual_rect_in_parent()
         base_radius = self.card.corner_radius
         edge = self._dock_edge
 
-        if not self._ghost_active:
+        if not self._ghost_active and self.card._pull_tension <= 0.01:
             shadow_pix = self._ensure_shadow_cache(card_rect, edge, base_radius)
             if shadow_pix is not None:
                 painter.drawPixmap(0, 0, shadow_pix)
@@ -1602,11 +1754,11 @@ class GlucoseWidget(QWidget):
             return
 
         if self._compact_mode:
-            max_spread = 9.5
-            stroke_w = 1.6
+            max_spread = 5.2
+            stroke_w = 1.5
         else:
-            max_spread = 12.5
-            stroke_w = 1.9
+            max_spread = 6.8
+            stroke_w = 1.75
 
         painter.save()
         if edge == "top":
@@ -1622,11 +1774,11 @@ class GlucoseWidget(QWidget):
             if 0.0 <= elapsed <= w["duration"]:
                 prog = elapsed / w["duration"]
                 eased = 1.0 - math.pow(1.0 - prog, 2.3)
-                vibration = math.sin(prog * math.pi * 6.0 + w["phase"]) * (1.0 - prog) * 0.9
-                offset = max(0.8, 1.0 + eased * max_spread + vibration)
+                vibration = math.sin(prog * math.pi * 6.0 + w["phase"]) * (1.0 - prog) * 0.55
+                offset = max(0.6, 0.8 + eased * max_spread + vibration)
 
-                alpha = int(max(0.0, (1.0 - prog) * 205.0))
-                glow_alpha = int(max(0.0, (1.0 - prog) * 62.0))
+                alpha = int(max(0.0, (1.0 - prog) * 195.0))
+                glow_alpha = int(max(0.0, (1.0 - prog) * 56.0))
 
                 wl, wt, wr, wb = compute_directional_wave_rect(
                     card_rect.left(),
@@ -1637,12 +1789,12 @@ class GlucoseWidget(QWidget):
                     edge,
                 )
                 wave_rect = QRectF(wl, wt, max(1.0, wr - wl), max(1.0, wb - wt))
-                wave_radius = base_radius + offset * 0.50
+                wave_radius = base_radius + offset * 0.45
                 wave_path = build_notch_path(wave_rect, edge, wave_radius)
 
                 glow_col = QColor(w["color"])
                 glow_col.setAlpha(glow_alpha)
-                painter.setPen(QPen(glow_col, stroke_w + 2.4))
+                painter.setPen(QPen(glow_col, stroke_w + 2.0))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawPath(wave_path)
 
@@ -1707,6 +1859,9 @@ class GlucoseWidget(QWidget):
         self.card.set_dock_edge(self._dock_edge)
         self.card.set_pull_tension(0.0)
 
+        res = ELASTIC_RESERVE_PX
+        outer_free = max(6, 16 - res)
+
         if self._compact_mode:
             self.header_widget.hide()
             self.chart.hide()
@@ -1726,11 +1881,11 @@ class GlucoseWidget(QWidget):
                 self._set_compact_controls_revealed(False, animated=False)
                 self.card.set_corner_radius(15.0)
                 if self._dock_edge == "left":
-                    self.outer_layout.setContentsMargins(0, 16, 16, 16)
-                    self.root_layout.setContentsMargins(6, 18, 8, 18)
+                    self.outer_layout.setContentsMargins(0, 16, outer_free, 16)
+                    self.root_layout.setContentsMargins(6, 18, 8 + res, 18)
                 else:
-                    self.outer_layout.setContentsMargins(16, 16, 0, 16)
-                    self.root_layout.setContentsMargins(8, 18, 6, 18)
+                    self.outer_layout.setContentsMargins(outer_free, 16, 0, 16)
+                    self.root_layout.setContentsMargins(8 + res, 18, 6, 18)
                 self.root_layout.setSpacing(0)
             elif self._dock_edge == "top":
                 self.vertical_notch.hide()
@@ -1738,8 +1893,8 @@ class GlucoseWidget(QWidget):
                 self.compact_dot.show()
                 self._set_compact_controls_revealed(False, animated=False)
                 self.card.set_corner_radius(15.0)
-                self.outer_layout.setContentsMargins(16, 0, 16, 16)
-                self.root_layout.setContentsMargins(24, 5, 24, 7)
+                self.outer_layout.setContentsMargins(16, 0, 16, outer_free)
+                self.root_layout.setContentsMargins(24, 5, 24, 7 + res)
                 self.root_layout.setSpacing(0)
                 self.hero_row.setSpacing(7)
                 self.meta_layout.setContentsMargins(0, 0, 0, 0)
@@ -2364,7 +2519,7 @@ class GlucoseWidget(QWidget):
             self._dock_edge or "right",
         )
 
-        if self._compact_mode and not self._dragging and self._morph_state is None:
+        if self._compact_mode and not self._dragging and self._morph_state is None and self._pop_bounce_state is None:
             self.adjustSize()
             if self._dock_edge is not None:
                 self._clamp_window_to_screen(self.x(), self.y())
@@ -2380,6 +2535,7 @@ class GlucoseWidget(QWidget):
 
     def _toggle_input_drawer(self) -> None:
         self._cancel_transient_hover_states()
+        self._cancel_pop_bounce()
         self._ghost_guard.record_interaction(time.monotonic())
         self._show_input_drawer = not self._show_input_drawer
         if self._show_input_drawer and self._compact_mode:
@@ -2471,6 +2627,7 @@ class GlucoseWidget(QWidget):
         self._save_state()
 
     def _set_compact_font_size(self, size: int) -> None:
+        self._cancel_pop_bounce()
         self._compact_font_size = max(12, min(40, int(size)))
         if not self._compact_mode:
             self._compact_mode = True
@@ -2524,6 +2681,7 @@ class GlucoseWidget(QWidget):
 
     def _undock_to_floating(self) -> None:
         self._cancel_transient_hover_states()
+        self._cancel_pop_bounce()
         if self._dock_edge is None:
             return
         screen = self._current_screen()
@@ -2535,6 +2693,7 @@ class GlucoseWidget(QWidget):
             cx = clamp_int(start_pt.x(), geo.left() + 34, geo.left() + geo.width() - self.width() - 34)
             cy = clamp_int(start_pt.y(), geo.top() + 34, geo.top() + geo.height() - self.height() - 34)
             self.move(cx, cy)
+        self._start_pop_bounce()
         self._refresh_tray_menu()
         self._save_state()
 
@@ -2568,6 +2727,7 @@ class GlucoseWidget(QWidget):
 
     def _toggle_compact_mode(self) -> None:
         self._cancel_transient_hover_states()
+        self._cancel_pop_bounce()
         self._end_drag_if_active()
         self._ghost_guard.record_interaction(time.monotonic())
         if self._transition_busy or self._morph_state is not None:
@@ -2655,6 +2815,7 @@ class GlucoseWidget(QWidget):
 
     def _minimize_to_taskbar(self) -> None:
         self._cancel_transient_hover_states()
+        self._cancel_pop_bounce()
         self._end_drag_if_active()
         self.showMinimized()
 
@@ -2684,6 +2845,7 @@ class GlucoseWidget(QWidget):
 
     def _quit_app(self) -> None:
         self._cancel_transient_hover_states()
+        self._cancel_pop_bounce()
         self._end_drag_if_active()
         self._save_state()
         self.service.stop()
@@ -2700,6 +2862,7 @@ class GlucoseWidget(QWidget):
         self._drag_offset = None
         self._just_undocked_edge = None
         self.card.set_pull_tension(0.0)
+        self.update()
 
     def _cancel_transient_hover_states(self) -> None:
         self._hover_dwell_timer.stop()
@@ -2889,7 +3052,13 @@ class GlucoseWidget(QWidget):
         super().enterEvent(event)
         cur = QCursor.pos()
         self._ghost_guard.reset_hover_anchor(cur.x(), cur.y(), time.monotonic())
-        if self._compact_mode and self._dock_edge is None and not self._dragging and self._morph_state is None:
+        if (
+            self._compact_mode
+            and self._dock_edge is None
+            and not self._dragging
+            and self._morph_state is None
+            and self._pop_bounce_state is None
+        ):
             self._set_compact_controls_revealed(True, animated=True)
         self._schedule_hover_timer()
 
@@ -2901,6 +3070,7 @@ class GlucoseWidget(QWidget):
         super().leaveEvent(event)
 
     def hideEvent(self, event) -> None:
+        self._cancel_pop_bounce()
         self._end_drag_if_active()
         super().hideEvent(event)
 
@@ -2930,6 +3100,7 @@ class GlucoseWidget(QWidget):
     def mouseDoubleClickEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             self._hover_dwell_timer.stop()
+            self._cancel_pop_bounce()
             self._end_drag_if_active()
             self._toggle_compact_mode()
             event.accept()
@@ -2985,8 +3156,7 @@ class GlucoseWidget(QWidget):
                 self._drag_offset = QPoint(self.width() // 2, self.height() // 2)
                 self.move(global_pt - self._drag_offset)
                 self._pending_menu_refresh = True
-                self.setWindowOpacity(max(0.45, self._opacity * 0.72))
-                self._animate_opacity(self._opacity, duration_ms=140)
+                self._start_pop_bounce()
             else:
                 tension = compute_pull_tension(
                     self._dock_edge,
@@ -2998,6 +3168,7 @@ class GlucoseWidget(QWidget):
                     s_bottom,
                 )
                 self.card.set_pull_tension(tension)
+                self.update()
                 raw_pos = global_pt - self._drag_offset
                 nx, ny = compute_docked_position(
                     self._dock_edge,
@@ -3010,24 +3181,17 @@ class GlucoseWidget(QWidget):
                     raw_pos.x(),
                     raw_pos.y(),
                 )
-                pull_px = int(round(tension * 4.0))
-                if self._dock_edge == "top":
-                    ny += pull_px
-                elif self._dock_edge == "left":
-                    nx += pull_px
-                elif self._dock_edge == "right":
-                    nx -= pull_px
                 self.move(nx, ny)
             event.accept()
             return
 
         new_pos = global_pt - self._drag_offset
         if self._compact_mode:
-            cg = self.card.geometry()
-            c_left = new_pos.x() + cg.left()
-            c_top = new_pos.y() + cg.top()
-            c_right = c_left + cg.width()
-            c_bottom = c_top + cg.height()
+            cg = self.card.visual_rect_in_parent()
+            c_left = int(round(new_pos.x() + cg.left()))
+            c_top = int(round(new_pos.y() + cg.top()))
+            c_right = int(round(c_left + cg.width()))
+            c_bottom = int(round(c_top + cg.height()))
             snap_edge = detect_snap_edge(
                 c_left,
                 c_top,
@@ -3042,6 +3206,7 @@ class GlucoseWidget(QWidget):
                 self._just_undocked_edge = None
 
             if snap_edge is not None and snap_edge != self._just_undocked_edge:
+                self._cancel_pop_bounce()
                 self._dock_edge = snap_edge
                 self._apply_mode_layout()
                 nx, ny = compute_docked_position(
@@ -3058,7 +3223,7 @@ class GlucoseWidget(QWidget):
                 self.move(nx, ny)
                 self._drag_offset = global_pt - self.frameGeometry().topLeft()
                 self._pending_menu_refresh = True
-                self.setWindowOpacity(max(0.50, self._opacity * 0.78))
+                self.setWindowOpacity(max(0.55, self._opacity * 0.80))
                 self._animate_opacity(self._opacity, duration_ms=140)
                 event.accept()
                 return

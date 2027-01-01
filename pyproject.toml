@@ -3,8 +3,8 @@ requires = ["setuptools>=68.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "wilsung-ai"
-version = "0.3.0"
+name = "wirsung-ai"
+version = "0.4.0"
 description = "Your AI-Powered Glucose Assistant & Desktop Widget — Compatible with Dexcom G7 / ONE+"
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -23,7 +23,7 @@ dev = [
 ]
 
 [project.gui-scripts]
-wilsung-ai = "wilsung_ai.ui.widget_app:main"
+wirsung-ai = "wirsung_ai.ui.widget_app:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

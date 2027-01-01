@@ -2,7 +2,7 @@ import os
 import sys
 from pathlib import Path
 
-from wilsung_ai.branding import APP_DIR_NAME
+from wirsung_ai.branding import APP_DIR_NAME
 
 
 def _is_writable_dir(path: Path) -> bool:

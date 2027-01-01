@@ -1,7 +1,7 @@
-Wilsung AI — License Notice
+Wirsung AI — License Notice
 SPDX-License-Identifier: GPL-3.0-or-later
 
-Copyright (c) 2026 Wilsung AI
+Copyright (c) 2026 Wirsung AI
 
 This program is free software: you can redistribute it and/or modify it
 under the terms of the GNU General Public License as published by the
@@ -18,8 +18,8 @@ available at:
 https://www.gnu.org/licenses/gpl-3.0.txt
 
 Why GPL-3.0-or-later?
-Wilsung AI builds its desktop interface using PyQt6, which is licensed
-under the GNU General Public License v3.0. Releasing Wilsung AI under
+Wirsung AI builds its desktop interface using PyQt6, which is licensed
+under the GNU General Public License v3.0. Releasing Wirsung AI under
 GPL-3.0-or-later ensures full open-source license compliance for both
 source code and compiled Windows / Linux releases.
 

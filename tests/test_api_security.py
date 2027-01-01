@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 
 import requests
 
-from wilsung_ai.dexcom_v3_client import DexcomV3Client, validate_loopback_redirect_uri
+from wirsung_ai.dexcom_v3_client import DexcomV3Client, validate_loopback_redirect_uri
 
 
 class TestApiSecurity(unittest.TestCase):
@@ -64,7 +64,7 @@ class TestApiSecurity(unittest.TestCase):
             t.start()
             return True
 
-        with patch("wilsung_ai.dexcom_v3_client.webbrowser.open", side_effect=fake_browser_open):
+        with patch("wirsung_ai.dexcom_v3_client.webbrowser.open", side_effect=fake_browser_open):
             with self.assertRaises(RuntimeError) as ctx:
                 client.run_interactive_oauth(timeout_seconds=5)
             self.assertIn("csrf_state_mismatch", str(ctx.exception))
@@ -111,7 +111,7 @@ class TestApiSecurity(unittest.TestCase):
         fake_resp.json.return_value = {"records": []}
         fake_resp.raise_for_status.return_value = None
 
-        with patch("wilsung_ai.dexcom_v3_client.requests.get", return_value=fake_resp) as mock_get:
+        with patch("wirsung_ai.dexcom_v3_client.requests.get", return_value=fake_resp) as mock_get:
             res = client.fetch_events(hours=6)
             self.assertEqual(res, [])
             _, kwargs = mock_get.call_args

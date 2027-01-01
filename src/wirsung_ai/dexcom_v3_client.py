@@ -124,7 +124,7 @@ class DexcomV3Client:
                     self.send_response(403)
                 elif "code" in query and query["code"]:
                     result_box["code"] = str(query["code"][0])
-                    body = b"<html><body style='font-family:sans-serif;background:#0B172A;color:#F8FAFC;padding:40px;'><h2>Wilsung AI Connected</h2><p>You can close this tab and return to the widget.</p></body></html>"
+                    body = b"<html><body style='font-family:sans-serif;background:#0B172A;color:#F8FAFC;padding:40px;'><h2>Wirsung AI Connected</h2><p>You can close this tab and return to the widget.</p></body></html>"
                     self.send_response(200)
                 else:
                     err_list = query.get("error", ["authorization_denied"])

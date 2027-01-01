@@ -1,12 +1,12 @@
 # Third-Party Notices & Trademark Acknowledgments
 
-Wilsung AI is an independent open-source desktop application and relies on third-party libraries, build tools, and external service ecosystems. This document lists all applicable trademark notices, medical disclaimers, and third-party software licenses.
+Wirsung AI is an independent open-source desktop application and relies on third-party libraries, build tools, and external service ecosystems. This document lists all applicable trademark notices, medical disclaimers, and third-party software licenses.
 
 ---
 
 ## 1. Dexcom Trademark & Non-Affiliation Notice
 
-* **Independent Project:** Wilsung AI is an **unofficial, independent, community-developed** software project. It is **not affiliated with, endorsed by, sponsored by, maintained by, or officially supported by Dexcom, Inc.**
+* **Independent Project:** Wirsung AI is an **unofficial, independent, community-developed** software project. It is **not affiliated with, endorsed by, sponsored by, maintained by, or officially supported by Dexcom, Inc.**
 * **Trademarks:** **Dexcom**, **Dexcom G7**, **Dexcom G6**, **Dexcom ONE+**, **Dexcom Share**, **Dexcom Follow**, and **Dexcom CLARITY** are registered trademarks or trademarks of **Dexcom, Inc.** in the United States and/or other countries. All product names, logos, and brands mentioned in this project remain the property of their respective owners and are used solely to indicate technical compatibility.
 * **Service Terms:** Users are responsible for complying with Dexcom's Terms of Use and Privacy Policy when connecting their own Dexcom Share account, importing personal Dexcom CLARITY CSV exports, or using developer credentials with the official Dexcom API v3.
 
@@ -14,15 +14,15 @@ Wilsung AI is an independent open-source desktop application and relies on third
 
 ## 2. Medical Safety Disclaimer
 
-* **Not a Medical Device:** Wilsung AI is **not** a medical device and has **not** been cleared, approved, or certified by the U.S. Food and Drug Administration (FDA), the European Medicines Agency (EMA / CE MDR), or any other regulatory authority.
-* **Informational Use Only:** All glucose readings, charts, trend arrows, event markers, and alerts displayed by Wilsung AI are provided strictly for personal convenience, visualization, and data logging.
-* **No Treatment Decisions:** **Never** make insulin dosing, carbohydrate treatment, or medical care decisions based solely on data displayed in Wilsung AI. Always rely on your official Dexcom receiver/mobile application and confirm with a blood glucose meter whenever readings do not match your symptoms.
+* **Not a Medical Device:** Wirsung AI is **not** a medical device and has **not** been cleared, approved, or certified by the U.S. Food and Drug Administration (FDA), the European Medicines Agency (EMA / CE MDR), or any other regulatory authority.
+* **Informational Use Only:** All glucose readings, charts, trend arrows, event markers, and alerts displayed by Wirsung AI are provided strictly for personal convenience, visualization, and data logging.
+* **No Treatment Decisions:** **Never** make insulin dosing, carbohydrate treatment, or medical care decisions based solely on data displayed in Wirsung AI. Always rely on your official Dexcom receiver/mobile application and confirm with a blood glucose meter whenever readings do not match your symptoms.
 
 ---
 
 ## 3. Third-Party Runtime Dependencies
 
-| Component | Upstream Project / Author | License | Purpose in Wilsung AI |
+| Component | Upstream Project / Author | License | Purpose in Wirsung AI |
 |---|---|---|---|
 | **PyQt6** | Riverbank Computing Limited (`https://riverbankcomputing.com/software/pyqt/`) | GNU GPL v3.0 | Native cross-platform desktop UI, system tray, custom QPainter charts & animations |
 | **Qt 6** | The Qt Company Ltd. (`https://www.qt.io/`) | GNU LGPL v3.0 / GPL v3.0 | Underlying GUI and networking framework used by PyQt6 |
@@ -41,7 +41,7 @@ Wilsung AI is an independent open-source desktop application and relies on third
 | Component | Upstream Project / Author | License | Purpose |
 |---|---|---|---|
 | **PyInstaller** | PyInstaller Development Team (`https://pyinstaller.org/`) | GPL v2.0 (with Bootloader Exception) | Packages standalone Windows `.exe` and Linux binaries in GitHub Actions |
-| **Inno Setup** | Jordan Russell (`https://jrsoftware.org/isinfo.php`) | Inno Setup License (Modified BSD) | Builds the native Windows Setup wizard (`WilsungAI-Setup.exe`) in GitHub Actions |
+| **Inno Setup** | Jordan Russell (`https://jrsoftware.org/isinfo.php`) | Inno Setup License (Modified BSD) | Builds the native Windows Setup wizard (`WirsungAI-Setup.exe`) in GitHub Actions |
 | **DM Sans** | Colophon Foundry / Google Fonts (`https://fonts.google.com/specimen/DM+Sans`) | SIL Open Font License 1.1 | Primary UI font family fallback |
 | **pytest** | pytest-dev (`https://docs.pytest.org/`) | MIT License | Automated unit, concurrency, crypto, and security regression testing |
 | **Bandit** | PyCQA (`https://bandit.readthedocs.io/`) | Apache-2.0 | Static Python security vulnerability analysis in GitHub Actions |
@@ -51,4 +51,4 @@ Wilsung AI is an independent open-source desktop application and relies on third
 
 ## 5. License Texts & Source Availability
 
-Full license texts for each third-party package are available at their respective upstream repositories listed above and are also included inside the Python package metadata of installed distributions. In accordance with GNU GPL v3.0, the complete corresponding source code for Wilsung AI is publicly distributed in this repository.
+Full license texts for each third-party package are available at their respective upstream repositories listed above and are also included inside the Python package metadata of installed distributions. In accordance with GNU GPL v3.0, the complete corresponding source code for Wirsung AI is publicly distributed in this repository.

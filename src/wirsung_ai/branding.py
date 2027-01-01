@@ -1,24 +1,24 @@
-APP_NAME = "Wilsung AI"
+APP_NAME = "Wirsung AI"
 APP_TAGLINE = "Your AI-Powered Glucose Assistant & Desktop Widget"
 APP_COMPATIBILITY = "Compatible with Dexcom G7 / ONE+"
-APP_VERSION = "0.3.0"
-APP_RELEASE_CODENAME = "Widget2"
-APP_PUBLISHER = "Wilsung AI"
-APP_DIR_NAME = "WilsungAI"
-APP_EXE_NAME = "WilsungAI.exe"
-INSTALLER_EXE_NAME = "WilsungAI-Installer.exe"
-LINUX_BIN_NAME = "WilsungAI"
-LINUX_DESKTOP_ID = "wilsung-ai.desktop"
+APP_VERSION = "0.4.0"
+APP_RELEASE_CODENAME = "Widget+"
+APP_PUBLISHER = "Wirsung AI"
+APP_DIR_NAME = "WirsungAI"
+APP_EXE_NAME = "WirsungAI.exe"
+INSTALLER_EXE_NAME = "WirsungAI-Installer.exe"
+LINUX_BIN_NAME = "WirsungAI"
+LINUX_DESKTOP_ID = "wirsung-ai.desktop"
 
-APP_USER_MODEL_ID = "WilsungAI.GlucoseAssistant.Widget.030"
-SINGLE_INSTANCE_MUTEX = "Local\\WilsungAI_GlucoseWidget_Mutex_v030"
-SINGLE_INSTANCE_SERVER = "WilsungAI_GlucoseWidget_Pipe_v030"
+APP_USER_MODEL_ID = "WirsungAI.GlucoseAssistant.Widget.040"
+SINGLE_INSTANCE_MUTEX = "Local\\WirsungAI_GlucoseWidget_Mutex_v040"
+SINGLE_INSTANCE_SERVER = "WirsungAI_GlucoseWidget_Pipe_v040"
 
 AUTOSTART_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
-AUTOSTART_APP_NAME = "WilsungAI"
-UNINSTALL_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\WilsungAI"
+AUTOSTART_APP_NAME = "WirsungAI"
+UNINSTALL_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\WirsungAI"
 
-LEGACY_AUTOSTART_NAMES = ("DexcomGlucoseWidget",)
+LEGACY_AUTOSTART_NAMES = ("DexcomGlucoseWidget", "WilsungAI")
 
 BRAND_NAVY_DEEP = "#0B172A"
 BRAND_NAVY_SURFACE = "#11223D"
@@ -34,6 +34,7 @@ BRAND_TEXT_MUTED = "#7D91AD"
 USER_DATA_FILES = (
     "config.json",
     "widget_state.json",
+    "wirsung_ai.key",
     "wilsung_ai.key",
     ".ipc_token",
     "glucose_history.json",

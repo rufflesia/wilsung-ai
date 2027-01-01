@@ -4,7 +4,7 @@ import threading
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
-from wilsung_ai.security import FIELD_PREFIX, SecretBox, write_restricted_bytes
+from wirsung_ai.security import FIELD_PREFIX, SecretBox, write_restricted_bytes
 
 
 DEFAULT_CONFIG: Dict[str, Any] = {
@@ -57,7 +57,7 @@ class ConfigManager:
         self.config_path = Path(config_path)
         self._lock = threading.RLock()
         if secret_box is None:
-            self.secret_box = SecretBox(self.config_path.parent / "wilsung_ai.key")
+            self.secret_box = SecretBox(self.config_path.parent / "wirsung_ai.key")
         else:
             self.secret_box = secret_box
         self.data: Dict[str, Any] = copy.deepcopy(DEFAULT_CONFIG)

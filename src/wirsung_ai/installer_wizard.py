@@ -38,7 +38,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from wilsung_ai.branding import (
+from wirsung_ai.branding import (
     APP_COMPATIBILITY,
     APP_DIR_NAME,
     APP_EXE_NAME,
@@ -54,9 +54,9 @@ from wilsung_ai.branding import (
     UNINSTALL_REG_PATH,
     USER_DATA_FILES,
 )
-from wilsung_ai.i18n import I18nManager
-from wilsung_ai.security import read_ipc_token
-from wilsung_ai.ui.hidpi import build_crisp_window_icon, configure_hidpi_app, load_crisp_pixmap
+from wirsung_ai.i18n import I18nManager
+from wirsung_ai.security import read_ipc_token
+from wirsung_ai.ui.hidpi import build_crisp_window_icon, configure_hidpi_app, load_crisp_pixmap
 
 if sys.platform == "win32":
     import winreg
@@ -385,9 +385,9 @@ def register_windows_installation(
     if sys.platform != "win32" or winreg is None:
         return
 
-    icon_path = install_dir / "assets" / "wilsung_ai.ico"
+    icon_path = install_dir / "assets" / "wirsung_ai.ico"
     if not icon_path.exists():
-        alt_ico = install_dir / "_internal" / "assets" / "wilsung_ai.ico"
+        alt_ico = install_dir / "_internal" / "assets" / "wirsung_ai.ico"
         if alt_ico.exists():
             icon_path = alt_ico
 
@@ -670,7 +670,7 @@ class InstallerWizard(QDialog):
         hero.setSpacing(14)
 
         logo_lbl = QLabel()
-        logo_file = self.assets_dir / "wilsung_ai_logo.png"
+        logo_file = self.assets_dir / "wirsung_ai_logo.png"
         pix = load_crisp_pixmap(logo_file, 58, 58, self)
         if pix is not None:
             logo_lbl.setPixmap(pix)

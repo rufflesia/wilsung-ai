@@ -24,15 +24,15 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from wilsung_ai.analytics import (
+from wirsung_ai.analytics import (
     DEXCOM_SHARE_MAX_COUNT,
     DEXCOM_SHARE_MAX_MINUTES,
     aggregate_bar_buckets,
     compute_share_pull_params,
 )
-from wilsung_ai.config_manager import ConfigManager
-from wilsung_ai.dexcom_service import DexcomService
-from wilsung_ai.storage import GlucoseStorage
+from wirsung_ai.config_manager import ConfigManager
+from wirsung_ai.dexcom_service import DexcomService
+from wirsung_ai.storage import GlucoseStorage
 
 
 class TestAnalyticsAndBackfill(unittest.TestCase):
