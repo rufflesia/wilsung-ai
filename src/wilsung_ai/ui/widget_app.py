@@ -21,6 +21,7 @@ from PyQt6.QtCore import (
     QSize,
     Qt,
     QTimer,
+    QVariantAnimation,
     pyqtSignal,
 )
 from PyQt6.QtGui import (
@@ -44,6 +45,9 @@ from PyQt6.QtWidgets import (
     QButtonGroup,
     QComboBox,
     QFrame,
+    QGraphicsBlurEffect,
+    QGraphicsPixmapItem,
+    QGraphicsScene,
     QHBoxLayout,
     QLabel,
     QLayout,
@@ -93,6 +97,7 @@ from wilsung_ai.ui.notch_logic import (
     NOTCH_FLARE_PX,
     SmartGhostGuard,
     clamp_int,
+    compute_bottom_left_anchored_pos,
     compute_directional_wave_rect,
     compute_docked_position,
     compute_notch_dodge_target,
@@ -128,6 +133,7 @@ MAX_OUTER_WAVES = 6
 MAX_IPC_PAYLOAD_BYTES = 128
 OPACITY_PRESETS = [1.0, 0.85, 0.70, 0.55, 0.40]
 COMPACT_FONT_PRESETS = [14, 18, 22, 28, 34]
+AVG_PERIOD_KEYS = ("3d", "7d", "30d", "90d", "365d")
 
 DEFAULT_FILTERS = {
     "carb": True,
@@ -326,6 +332,75 @@ def build_notch_path(
     path = QPainterPath()
     path.addRoundedRect(rect, max_r, max_r)
     return path
+
+
+def render_smooth_shadow_pixmap(
+    win_w: int,
+    win_h: int,
+    card_rect: QRectF,
+    dock_edge: Optional[str],
+    corner_radius: float,
+    dpr: float,
+) -> QPixmap:
+    phys_w = max(1, int(round(win_w * dpr)))
+    phys_h = max(1, int(round(win_h * dpr)))
+
+    raw = QPixmap(phys_w, phys_h)
+    raw.setDevicePixelRatio(dpr)
+    raw.fill(Qt.GlobalColor.transparent)
+
+    dx = 0.0
+    dy = 4.0
+    blur_r = 16.0
+    alpha = 155
+    if dock_edge == "top":
+        dx, dy, blur_r, alpha = 0.0, 2.5, 13.0, 140
+    elif dock_edge == "left":
+        dx, dy, blur_r, alpha = 2.5, 0.0, 13.0, 140
+    elif dock_edge == "right":
+        dx, dy, blur_r, alpha = -2.5, 0.0, 13.0, 140
+
+    sp = QPainter(raw)
+    sp.setRenderHint(QPainter.RenderHint.Antialiasing)
+    s_path = build_notch_path(card_rect.translated(dx, dy), dock_edge, corner_radius)
+    sp.setPen(Qt.PenStyle.NoPen)
+    sp.setBrush(QColor(3, 9, 20, alpha))
+    sp.drawPath(s_path)
+    sp.end()
+
+    scene = QGraphicsScene()
+    item = QGraphicsPixmapItem(raw)
+    blur = QGraphicsBlurEffect()
+    blur.setBlurRadius(blur_r * dpr)
+    blur.setBlurHints(QGraphicsBlurEffect.BlurHint.PerformanceHint)
+    item.setGraphicsEffect(blur)
+    scene.addItem(item)
+
+    out = QPixmap(phys_w, phys_h)
+    out.setDevicePixelRatio(dpr)
+    out.fill(Qt.GlobalColor.transparent)
+
+    op = QPainter(out)
+    op.setRenderHint(QPainter.RenderHint.Antialiasing)
+    if dock_edge == "top":
+        op.setClipRect(QRectF(0.0, card_rect.top(), float(win_w), float(win_h)))
+    elif dock_edge == "left":
+        op.setClipRect(QRectF(card_rect.left(), 0.0, float(win_w), float(win_h)))
+    elif dock_edge == "right":
+        op.setClipRect(QRectF(0.0, 0.0, card_rect.right(), float(win_h)))
+
+    scene.render(
+        op,
+        QRectF(0.0, 0.0, float(win_w), float(win_h)),
+        QRectF(0.0, 0.0, float(win_w), float(win_h)),
+    )
+    op.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationOut)
+    cut_path = build_notch_path(card_rect, dock_edge, corner_radius)
+    op.setPen(Qt.PenStyle.NoPen)
+    op.setBrush(QColor(0, 0, 0, 255))
+    op.drawPath(cut_path)
+    op.end()
+    return out
 
 
 class ServiceBridge(QObject):
@@ -564,6 +639,8 @@ class GlucoseWidget(QWidget):
         else:
             self._dock_edge = None
         self._hover_ghost_enabled: bool = bool(self._state.get("hover_ghost_enabled", True))
+        self._show_averages: bool = bool(self._state.get("show_averages", True))
+        self._has_any_average: bool = False
         self._range_hours: int = int(self._state.get("range_hours", 3))
         if self._range_hours not in (1, 3, 6, 12, 24):
             self._range_hours = 3
@@ -596,6 +673,16 @@ class GlucoseWidget(QWidget):
         self._last_seen_reading_epoch: Optional[int] = None
         self._tray_menu: Optional[QMenu] = None
         self._current_dot_hex: str = "#7D91AD"
+        self._last_clock_wall_ts: float = time.time()
+
+        self._shadow_cache: Optional[QPixmap] = None
+        self._shadow_cache_key: Optional[Tuple[Any, ...]] = None
+
+        self._morph_state: Optional[Dict[str, Any]] = None
+        self._morph_anim = QVariantAnimation(self)
+        self._morph_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._morph_anim.valueChanged.connect(self._on_morph_tick)
+        self._morph_anim.finished.connect(self._on_morph_finished)
 
         self._ghost_guard = SmartGhostGuard()
         self._ghost_active: bool = False
@@ -617,9 +704,6 @@ class GlucoseWidget(QWidget):
 
         self._opacity_anim = QPropertyAnimation(self, b"windowOpacity", self)
         self._opacity_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
-
-        self._pos_anim = QPropertyAnimation(self, b"pos", self)
-        self._pos_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
 
         self._outer_waves: List[Dict[str, Any]] = []
         self._outer_wave_timer = QTimer(self)
@@ -647,14 +731,6 @@ class GlucoseWidget(QWidget):
         self._opacity_anim.setStartValue(float(self.windowOpacity()))
         self._opacity_anim.setEndValue(float(target))
         self._opacity_anim.start()
-
-    def _animate_move(self, start_pt: QPoint, end_pt: QPoint, duration_ms: int = 200) -> None:
-        self._pos_anim.stop()
-        self.move(start_pt)
-        self._pos_anim.setDuration(duration_ms)
-        self._pos_anim.setStartValue(start_pt)
-        self._pos_anim.setEndValue(end_pt)
-        self._pos_anim.start()
 
     def _install_activity_filters(self) -> None:
         self.setMouseTracking(True)
@@ -746,6 +822,7 @@ class GlucoseWidget(QWidget):
             "compact_mode": self._compact_mode,
             "dock_edge": save_edge,
             "hover_ghost_enabled": self._hover_ghost_enabled,
+            "show_averages": self._show_averages,
             "range_hours": self._range_hours,
             "chart_mode": self._chart_mode,
             "opacity": round(self._opacity, 2),
@@ -859,6 +936,16 @@ class GlucoseWidget(QWidget):
             QPushButton.miniBtn:hover {
                 background-color: rgba(253, 186, 18, 42);
                 color: #FDBA12;
+            }
+            QFrame#avgStatsBar {
+                background-color: rgba(8, 18, 34, 185);
+                border: 1px solid rgba(253, 186, 18, 28);
+                border-radius: 11px;
+            }
+            QFrame.avgPill {
+                background-color: rgba(17, 34, 61, 145);
+                border: 1px solid rgba(255, 255, 255, 10);
+                border-radius: 8px;
             }
             QFrame#rangeTrack {
                 background-color: rgba(8, 18, 34, 175);
@@ -1043,6 +1130,41 @@ class GlucoseWidget(QWidget):
         self.chart.set_filters(self._event_filters)
         self.root_layout.addWidget(self.chart)
 
+        self.avg_stats_frame = QFrame()
+        self.avg_stats_frame.setObjectName("avgStatsBar")
+        avg_outer = QVBoxLayout(self.avg_stats_frame)
+        avg_outer.setContentsMargins(6, 5, 6, 5)
+        avg_outer.setSpacing(4)
+
+        self.avg_header_lbl = QLabel()
+        self.avg_header_lbl.setStyleSheet("color: #7D91AD; font-size: 8px; font-weight: 700; letter-spacing: 0.6px;")
+        avg_outer.addWidget(self.avg_header_lbl)
+
+        avg_row = QHBoxLayout()
+        avg_row.setContentsMargins(0, 0, 0, 0)
+        avg_row.setSpacing(4)
+        self._avg_pills: Dict[str, Tuple[QFrame, QLabel, QLabel]] = {}
+        for pkey in AVG_PERIOD_KEYS:
+            pill = QFrame()
+            pill.setProperty("class", "avgPill")
+            p_lay = QVBoxLayout(pill)
+            p_lay.setContentsMargins(3, 3, 3, 3)
+            p_lay.setSpacing(1)
+            lbl_p = QLabel(pkey)
+            lbl_p.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl_p.setStyleSheet("color: #7D91AD; font-size: 8px; font-weight: 600;")
+            lbl_v = QLabel("—")
+            lbl_v.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl_v.setFont(QFont("DM Sans", 10, QFont.Weight.Bold))
+            lbl_v.setStyleSheet("color: #64748B;")
+            p_lay.addWidget(lbl_p)
+            p_lay.addWidget(lbl_v)
+            self._avg_pills[pkey] = (pill, lbl_p, lbl_v)
+            avg_row.addWidget(pill, 1)
+        avg_outer.addLayout(avg_row)
+        self.avg_stats_frame.hide()
+        self.root_layout.addWidget(self.avg_stats_frame)
+
         self.filter_bar_widget = QWidget()
         fbar_lay = QVBoxLayout(self.filter_bar_widget)
         fbar_lay.setContentsMargins(0, 2, 0, 2)
@@ -1161,6 +1283,85 @@ class GlucoseWidget(QWidget):
 
         self.root_layout.addWidget(self.footer_widget)
 
+    def _update_average_stats_ui(self, averages: List[Dict[str, Any]]) -> None:
+        t = self.i18n.t
+        any_ready = False
+        stats_map: Dict[str, Dict[str, Any]] = {}
+        for item in averages:
+            stats_map[str(item.get("key", ""))] = item
+            if item.get("sufficient"):
+                any_ready = True
+
+        self._has_any_average = any_ready
+        for pkey in AVG_PERIOD_KEYS:
+            pill, lbl_p, lbl_v = self._avg_pills[pkey]
+            lbl_p.setText(t(f"avg_p_{pkey}"))
+            item = stats_map.get(pkey)
+            period_name = t(f"avg_name_{pkey}")
+            if item is not None and item.get("sufficient") and item.get("avg_int") is not None:
+                avg_int = int(item["avg_int"])
+                avg_mgdl = float(item["avg_mgdl"])
+                tir = item.get("tir_pct", 0.0)
+                cnt = int(item.get("count", 0))
+                gmi = item.get("gmi_pct")
+                col = get_glucose_color(avg_int, stale=False).name()
+                lbl_v.setText(str(avg_int))
+                lbl_v.setStyleSheet(f"color: {col}; font-weight: 700;")
+                if gmi is not None:
+                    tip = t("avg_tip_ready_gmi", period=period_name, avg=avg_mgdl, gmi=gmi, tir=tir, n=cnt)
+                else:
+                    tip = t("avg_tip_ready", period=period_name, avg=avg_mgdl, tir=tir, n=cnt)
+                pill.setToolTip(tip)
+            else:
+                lbl_v.setText("—")
+                lbl_v.setStyleSheet("color: #526580;")
+                if item is not None:
+                    tip = t(
+                        "avg_tip_pending",
+                        period=period_name,
+                        pct=int(item.get("progress_pct", 0)),
+                        have=item.get("have_days", 0.0),
+                        need=item.get("min_span_days", 1.5),
+                    )
+                    pill.setToolTip(tip)
+                else:
+                    pill.setToolTip(period_name)
+
+        should_show = (not self._compact_mode) and self._show_averages and self._has_any_average
+        if self.avg_stats_frame.isVisible() != should_show:
+            self.avg_stats_frame.setVisible(should_show)
+            self._invalidate_shadow_cache()
+            self.root_layout.activate()
+            self.outer_layout.activate()
+            self.adjustSize()
+
+    def _invalidate_shadow_cache(self) -> None:
+        self._shadow_cache = None
+        self._shadow_cache_key = None
+
+    def _ensure_shadow_cache(self, card_rect: QRectF, edge: Optional[str], radius: float) -> Optional[QPixmap]:
+        w = self.width()
+        h = self.height()
+        if w < 8 or h < 8 or card_rect.width() < 4.0 or card_rect.height() < 4.0:
+            return None
+        dpr = max(1.0, float(self.devicePixelRatioF()))
+        key = (
+            w,
+            h,
+            round(dpr, 2),
+            int(round(card_rect.left())),
+            int(round(card_rect.top())),
+            int(round(card_rect.width())),
+            int(round(card_rect.height())),
+            edge,
+            round(radius, 1),
+        )
+        if self._shadow_cache is not None and self._shadow_cache_key == key:
+            return self._shadow_cache
+        self._shadow_cache = render_smooth_shadow_pixmap(w, h, card_rect, edge, radius, dpr)
+        self._shadow_cache_key = key
+        return self._shadow_cache
+
     def _trigger_outer_waves(self, glucose_value: Optional[int]) -> None:
         color = get_wave_color(glucose_value)
         now = time.monotonic()
@@ -1190,32 +1391,66 @@ class GlucoseWidget(QWidget):
             self._outer_wave_timer.stop()
         self.update()
 
+    def _paint_morph_frame(self, painter: QPainter, state: Dict[str, Any]) -> None:
+        t = float(state["progress"])
+        sr: QRectF = state["start_rect"]
+        er: QRectF = state["end_rect"]
+        cur_x = sr.left() + (er.left() - sr.left()) * t
+        cur_y = sr.top() + (er.top() - sr.top()) * t
+        cur_w = max(8.0, sr.width() + (er.width() - sr.width()) * t)
+        cur_h = max(8.0, sr.height() + (er.height() - sr.height()) * t)
+        cur_rect = QRectF(cur_x, cur_y, cur_w, cur_h)
+        cur_r = float(state["start_radius"]) + (float(state["end_radius"]) - float(state["start_radius"])) * t
+
+        card_path = build_notch_path(cur_rect, None, cur_r)
+        bg_grad = QLinearGradient(0, cur_rect.top(), 0, cur_rect.bottom())
+        bg_grad.setColorAt(0.0, QColor(17, 34, 61, 246))
+        bg_grad.setColorAt(1.0, QColor(11, 23, 42, 248))
+        painter.fillPath(card_path, bg_grad)
+
+        painter.save()
+        painter.setClipPath(card_path)
+        start_pix: QPixmap = state["start_pix"]
+        end_pix: QPixmap = state["end_pix"]
+
+        a_out = max(0.0, 1.0 - t * 1.45)
+        if a_out > 0.01 and not start_pix.isNull():
+            painter.setOpacity(a_out)
+            painter.drawPixmap(QPointF(cur_rect.left(), cur_rect.bottom() - sr.height()), start_pix)
+
+        a_in = max(0.0, min(1.0, (t - 0.25) / 0.75))
+        if a_in > 0.01 and not end_pix.isNull():
+            painter.setOpacity(a_in)
+            painter.drawPixmap(QPointF(cur_rect.left(), cur_rect.bottom() - er.height()), end_pix)
+
+        painter.restore()
+
+        ambient = QColor(state["ambient_color"])
+        border_grad = QLinearGradient(0, cur_rect.top(), 0, cur_rect.bottom())
+        top_b = QColor(ambient)
+        top_b.setAlpha(80)
+        border_grad.setColorAt(0.0, top_b)
+        border_grad.setColorAt(1.0, QColor(176, 192, 214, 30))
+        painter.setPen(QPen(border_grad, 1.15))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(card_path)
+
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        if self._morph_state is not None:
+            self._paint_morph_frame(painter, self._morph_state)
+            return
 
         card_rect = QRectF(self.card.geometry())
         base_radius = self.card.corner_radius
         edge = self._dock_edge
 
-        if not self._ghost_active and card_rect.width() > 4.0 and card_rect.height() > 4.0:
-            shadow_steps = ((6.0, 14), (3.5, 24), (1.5, 36))
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            for spread, alpha in shadow_steps:
-                sl, st, sr, sb = compute_directional_wave_rect(
-                    card_rect.left(),
-                    card_rect.top(),
-                    card_rect.right(),
-                    card_rect.bottom(),
-                    spread,
-                    edge,
-                )
-                s_rect = QRectF(sl, st, max(1.0, sr - sl), max(1.0, sb - st))
-                if edge is None:
-                    s_rect.translate(0.0, 2.0)
-                s_path = build_notch_path(s_rect, edge, base_radius + spread * 0.45)
-                painter.setPen(QPen(QColor(4, 10, 22, alpha), 3.0))
-                painter.drawPath(s_path)
+        if not self._ghost_active:
+            shadow_pix = self._ensure_shadow_cache(card_rect, edge, base_radius)
+            if shadow_pix is not None:
+                painter.drawPixmap(0, 0, shadow_pix)
 
         if not self._outer_waves:
             return
@@ -1273,6 +1508,7 @@ class GlucoseWidget(QWidget):
         painter.restore()
 
     def _on_drawer_height_changed(self) -> None:
+        self._invalidate_shadow_cache()
         self.root_layout.activate()
         self.outer_layout.activate()
         self.adjustSize()
@@ -1289,8 +1525,16 @@ class GlucoseWidget(QWidget):
 
     def _setup_timers(self) -> None:
         self._clock_timer = QTimer(self)
-        self._clock_timer.timeout.connect(self._refresh_visual_state)
+        self._clock_timer.timeout.connect(self._on_clock_tick)
         self._clock_timer.start(15_000)
+
+    def _on_clock_tick(self) -> None:
+        now_wall = time.time()
+        elapsed = now_wall - self._last_clock_wall_ts
+        self._last_clock_wall_ts = now_wall
+        if elapsed > 120.0:
+            self.service.request_gap_backfill()
+        self._refresh_visual_state()
 
     def _apply_value_fonts(self) -> None:
         if self._compact_mode:
@@ -1319,6 +1563,7 @@ class GlucoseWidget(QWidget):
         if self._compact_mode:
             self.header_widget.hide()
             self.chart.hide()
+            self.avg_stats_frame.hide()
             self.filter_drawer.set_expanded(False, animated=False)
             self.input_drawer.set_expanded(False, animated=False)
             self.footer_widget.hide()
@@ -1373,6 +1618,7 @@ class GlucoseWidget(QWidget):
             self.hero_container.show()
             self.header_widget.show()
             self.chart.show()
+            self.avg_stats_frame.setVisible(self._show_averages and self._has_any_average)
             self.filter_drawer.set_expanded(self._show_filters, animated=False)
             self.input_drawer.set_expanded(self._show_input_drawer, animated=False)
             self.footer_widget.show()
@@ -1393,6 +1639,7 @@ class GlucoseWidget(QWidget):
                 self.delta_badge.show()
 
         self._apply_value_fonts()
+        self._invalidate_shadow_cache()
         self.root_layout.activate()
         self.outer_layout.activate()
         self.adjustSize()
@@ -1569,6 +1816,12 @@ class GlucoseWidget(QWidget):
             act_undock.triggered.connect(self._undock_to_floating)
             menu.addAction(act_undock)
 
+        act_avg = QAction(t("menu_show_averages"), self)
+        act_avg.setCheckable(True)
+        act_avg.setChecked(self._show_averages)
+        act_avg.triggered.connect(self._toggle_show_averages)
+        menu.addAction(act_avg)
+
         act_ghost = QAction(t("menu_hover_ghost"), self)
         act_ghost.setCheckable(True)
         act_ghost.setChecked(self._hover_ghost_enabled)
@@ -1727,6 +1980,7 @@ class GlucoseWidget(QWidget):
         self.min_btn.setToolTip(t("tip_minimize"))
         self.compact_min_btn.setToolTip(t("tip_minimize"))
         self.close_btn.setToolTip(t("tip_close"))
+        self.avg_header_lbl.setText(t("avg_header"))
 
         self._filter_buttons["carb"].setText(f"◆ {t('filter_carbs')}")
         self._filter_buttons["insulin"].setText(f"▼ {t('filter_insulin')}")
@@ -1747,6 +2001,7 @@ class GlucoseWidget(QWidget):
             btn.setText(f"{h}{unit_suffix}")
 
         self.input_panel.retranslate_ui()
+        self._update_average_stats_ui(self._latest_payload.get("averages", []))
         self._last_visual_signature = None
         self._refresh_visual_state()
         self._refresh_tray_menu()
@@ -1760,6 +2015,7 @@ class GlucoseWidget(QWidget):
         latest = payload.get("latest")
         recent_24h = payload.get("recent_24h", [])
         events_24h = payload.get("events_24h", [])
+        averages = payload.get("averages", [])
 
         should_pulse = False
         if latest is not None:
@@ -1772,6 +2028,7 @@ class GlucoseWidget(QWidget):
                     should_pulse = True
 
         self.chart.set_data(recent_24h, events_24h, self._range_hours)
+        self._update_average_stats_ui(averages)
         self.input_panel.refresh_pending_plans()
 
         last_sync = payload.get("last_sync")
@@ -1952,15 +2209,18 @@ class GlucoseWidget(QWidget):
             self._dock_edge or "right",
         )
 
-        if self._compact_mode and not self._dragging:
+        if self._compact_mode and not self._dragging and self._morph_state is None:
             self.adjustSize()
             if self._dock_edge is not None:
                 self._clamp_window_to_screen(self.x(), self.y())
 
     def _on_local_events_changed(self) -> None:
         events_24h = self.service.storage.get_recent_events(hours=24, include_future_hours=12)
+        averages = self.service.storage.get_average_glucose_stats()
         self._latest_payload["events_24h"] = events_24h
+        self._latest_payload["averages"] = averages
         self.chart.set_data(self._latest_payload.get("recent_24h", []), events_24h, self._range_hours)
+        self._update_average_stats_ui(averages)
         self.input_drawer.refresh_expanded_height()
 
     def _toggle_input_drawer(self) -> None:
@@ -2084,7 +2344,18 @@ class GlucoseWidget(QWidget):
     def _on_manual_refresh(self) -> None:
         self._ghost_guard.record_interaction(time.monotonic())
         self.sync_label.setText(self.i18n.t("refreshing"))
-        self.service.refresh_now()
+        self.service.request_gap_backfill()
+
+    def _toggle_show_averages(self) -> None:
+        self._show_averages = not self._show_averages
+        should_show = (not self._compact_mode) and self._show_averages and self._has_any_average
+        self.avg_stats_frame.setVisible(should_show)
+        self._invalidate_shadow_cache()
+        self.root_layout.activate()
+        self.outer_layout.activate()
+        self.adjustSize()
+        self._refresh_tray_menu()
+        self._save_state()
 
     def _toggle_hover_ghost(self) -> None:
         self._hover_ghost_enabled = not self._hover_ghost_enabled
@@ -2105,39 +2376,112 @@ class GlucoseWidget(QWidget):
             geo = screen.availableGeometry()
             cx = clamp_int(start_pt.x(), geo.left() + 34, geo.left() + geo.width() - self.width() - 34)
             cy = clamp_int(start_pt.y(), geo.top() + 34, geo.top() + geo.height() - self.height() - 34)
-            self._animate_move(start_pt, QPoint(cx, cy), duration_ms=190)
+            self.move(cx, cy)
         self._refresh_tray_menu()
         self._save_state()
+
+    def _on_morph_tick(self, value: Any) -> None:
+        if self._morph_state is not None:
+            self._morph_state["progress"] = float(value)
+            self.update()
+
+    def _on_morph_finished(self) -> None:
+        state = self._morph_state
+        self._morph_state = None
+        if state is None:
+            self._transition_busy = False
+            return
+        end_win_rect: QRect = state["end_win_rect"]
+        self.setUpdatesEnabled(False)
+        self.card.show()
+        self.outer_layout.setSizeConstraint(QLayout.SizeConstraint.SetFixedSize)
+        self.root_layout.activate()
+        self.outer_layout.activate()
+        self.adjustSize()
+        self.move(end_win_rect.topLeft())
+        self._invalidate_shadow_cache()
+        self.setUpdatesEnabled(True)
+        self._last_visual_signature = None
+        self._refresh_visual_state()
+        self._refresh_tray_menu()
+        self._save_state()
+        self._transition_busy = False
+        self.update()
 
     def _toggle_compact_mode(self) -> None:
         self._cancel_transient_hover_states()
         self._end_drag_if_active()
         self._ghost_guard.record_interaction(time.monotonic())
-        if self._transition_busy:
+        if self._transition_busy or self._morph_state is not None:
             return
         self._transition_busy = True
-        old_pos = self.pos()
-        old_right = old_pos.x() + self.width()
-        old_top = old_pos.y()
 
-        self._animate_opacity(max(0.28, self._opacity * 0.40), duration_ms=80)
+        start_win_rect = QRect(self.geometry())
+        start_card_global = QRect(self.mapToGlobal(self.card.pos()), self.card.size())
+        start_pix = self.card.grab()
+        start_radius = self.card.corner_radius
+        ambient_color = QColor(self.card._ambient_color)
 
-        def _finish_toggle() -> None:
-            self._compact_mode = not self._compact_mode
-            if not self._compact_mode:
-                self._dock_edge = None
-            self._apply_mode_layout()
-            desired_x = old_right - self.width()
-            target_pt = self._clamped_target_pos(desired_x, old_top)
-            self._animate_move(old_pos, target_pt, duration_ms=180)
-            self._animate_opacity(self._opacity, duration_ms=180)
-            self._last_visual_signature = None
-            self._refresh_visual_state()
-            self._refresh_tray_menu()
-            self._save_state()
-            self._transition_busy = False
+        screen = self._current_screen(start_win_rect.center())
+        self.setUpdatesEnabled(False)
 
-        QTimer.singleShot(85, _finish_toggle)
+        self._compact_mode = not self._compact_mode
+        if not self._compact_mode:
+            self._dock_edge = None
+        self._apply_mode_layout()
+
+        new_w = self.width()
+        new_h = self.height()
+        if screen is not None:
+            geo = screen.availableGeometry()
+            tx, ty = compute_bottom_left_anchored_pos(
+                start_win_rect.x(),
+                start_win_rect.y(),
+                start_win_rect.height(),
+                new_w,
+                new_h,
+                geo.left(),
+                geo.top(),
+                geo.left() + geo.width(),
+                geo.top() + geo.height(),
+            )
+        else:
+            tx = start_win_rect.x()
+            ty = start_win_rect.y() + start_win_rect.height() - new_h
+
+        end_win_rect = QRect(tx, ty, new_w, new_h)
+        end_card_global = QRect(QPoint(tx, ty) + self.card.pos(), self.card.size())
+        end_pix = self.card.grab()
+        end_radius = self.card.corner_radius
+
+        union_rect = start_win_rect.united(end_win_rect)
+        start_local = QRectF(start_card_global.translated(-union_rect.topLeft()))
+        end_local = QRectF(end_card_global.translated(-union_rect.topLeft()))
+
+        self._morph_state = {
+            "start_rect": start_local,
+            "end_rect": end_local,
+            "start_radius": start_radius,
+            "end_radius": end_radius,
+            "start_pix": start_pix,
+            "end_pix": end_pix,
+            "end_win_rect": end_win_rect,
+            "ambient_color": ambient_color,
+            "progress": 0.0,
+        }
+
+        self.outer_layout.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
+        self.setMinimumSize(0, 0)
+        self.setMaximumSize(16777215, 16777215)
+        self.card.hide()
+        self.setGeometry(union_rect)
+        self.setUpdatesEnabled(True)
+
+        self._morph_anim.stop()
+        self._morph_anim.setDuration(200)
+        self._morph_anim.setStartValue(0.0)
+        self._morph_anim.setEndValue(1.0)
+        self._morph_anim.start()
 
     def _toggle_always_on_top(self) -> None:
         self._cancel_transient_hover_states()
@@ -2230,15 +2574,6 @@ class GlucoseWidget(QWidget):
         if not self._dodge_active:
             self._cursor_watch_timer.stop()
 
-    def _edge_slide_start(self, edge: str, target_x: int, target_y: int) -> QPoint:
-        if edge == "right":
-            return QPoint(target_x + 18, target_y)
-        if edge == "left":
-            return QPoint(target_x - 18, target_y)
-        if edge == "top":
-            return QPoint(target_x, target_y - 16)
-        return QPoint(target_x, target_y)
-
     def _activate_notch_dodge(self) -> None:
         if self._dodge_active or not self._compact_mode or self._dock_edge is None or self._transition_busy:
             return
@@ -2257,7 +2592,7 @@ class GlucoseWidget(QWidget):
         self._dodge_trigger_zone = trigger_zone
         self._outside_ticks = 0
 
-        self._animate_opacity(0.12, duration_ms=85)
+        self._animate_opacity(0.08, duration_ms=90)
 
         def _finish_dodge() -> None:
             if not self._dodge_active:
@@ -2283,14 +2618,13 @@ class GlucoseWidget(QWidget):
             if target_edge != self._dock_edge:
                 self._dock_edge = target_edge
                 self._apply_mode_layout()
-            slide_from = self._edge_slide_start(target_edge, tx, ty)
-            self._animate_move(slide_from, QPoint(tx, ty), duration_ms=200)
-            self._animate_opacity(self._opacity, duration_ms=200)
+            self.move(tx, ty)
+            self._animate_opacity(self._opacity, duration_ms=170)
             self._transition_busy = False
             if not self._cursor_watch_timer.isActive():
                 self._cursor_watch_timer.start()
 
-        QTimer.singleShot(90, _finish_dodge)
+        QTimer.singleShot(95, _finish_dodge)
 
     def _deactivate_notch_dodge(self, animated: bool = True) -> None:
         if not self._dodge_active:
@@ -2310,7 +2644,6 @@ class GlucoseWidget(QWidget):
             return
 
         if not animated:
-            self._pos_anim.stop()
             self._opacity_anim.stop()
             self._dock_edge = home_edge
             self._apply_mode_layout()
@@ -2321,7 +2654,7 @@ class GlucoseWidget(QWidget):
             return
 
         self._transition_busy = True
-        self._animate_opacity(0.12, duration_ms=85)
+        self._animate_opacity(0.08, duration_ms=90)
 
         def _finish_restore() -> None:
             if self._dodge_active or not self._compact_mode:
@@ -2330,13 +2663,11 @@ class GlucoseWidget(QWidget):
             self._dock_edge = home_edge
             self._apply_mode_layout()
             if home_pos is not None:
-                target_pt = self._clamped_target_pos(home_pos.x(), home_pos.y())
-                slide_from = self._edge_slide_start(home_edge, target_pt.x(), target_pt.y())
-                self._animate_move(slide_from, target_pt, duration_ms=200)
-            self._animate_opacity(self._opacity, duration_ms=200)
+                self._clamp_window_to_screen(home_pos.x(), home_pos.y())
+            self._animate_opacity(self._opacity, duration_ms=170)
             self._transition_busy = False
 
-        QTimer.singleShot(90, _finish_restore)
+        QTimer.singleShot(95, _finish_restore)
 
     def _on_hover_dwell_timeout(self) -> None:
         if self._dragging or self._menu_open or self._transition_busy:
@@ -2439,8 +2770,9 @@ class GlucoseWidget(QWidget):
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
+            if self._morph_state is not None:
+                return
             self._hover_dwell_timer.stop()
-            self._pos_anim.stop()
             self._ghost_guard.record_interaction(time.monotonic())
             if self._dodge_active:
                 self._deactivate_notch_dodge(animated=False)

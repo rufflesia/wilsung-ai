@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
+from wilsung_ai.analytics import AVERAGE_PERIOD_SPECS, evaluate_period_stats
 from wilsung_ai.security import (
     SecretBox,
     sanitize_user_note,
@@ -958,3 +959,87 @@ class GlucoseStorage(AtomicJsonStore):
             "stress_level": sl,
             "updated_epoch": now_epoch,
         }
+
+    def get_average_glucose_stats(self, now_epoch: Optional[int] = None) -> List[Dict[str, Any]]:
+        if now_epoch is None:
+            resolved_now = int(time.time())
+        else:
+            resolved_now = int(now_epoch)
+
+        results: List[Dict[str, Any]] = []
+        with self._lock:
+            with self._db_session() as conn:
+                for spec in AVERAGE_PERIOD_SPECS:
+                    start_ep = resolved_now - int(spec["days"]) * 86400
+                    row = conn.execute(
+                        '''
+                        SELECT
+                            COUNT(*) AS cnt,
+                            AVG(value) AS avg_val,
+                            MIN(epoch) AS min_ep,
+                            MAX(epoch) AS max_ep,
+                            SUM(CASE WHEN value >= 70 AND value <= 180 THEN 1 ELSE 0 END) AS in_range_cnt
+                        FROM readings
+                        WHERE epoch >= ? AND epoch <= ? AND value >= 20 AND value <= 600
+                        ''',
+                        (start_ep, resolved_now),
+                    ).fetchone()
+                    cnt = 0
+                    avg_val: Optional[float] = None
+                    min_ep: Optional[int] = None
+                    max_ep: Optional[int] = None
+                    in_range = 0
+                    if row is not None:
+                        cnt = int(row["cnt"] or 0)
+                        if row["avg_val"] is not None:
+                            avg_val = float(row["avg_val"])
+                        if row["min_ep"] is not None:
+                            min_ep = int(row["min_ep"])
+                        if row["max_ep"] is not None:
+                            max_ep = int(row["max_ep"])
+                        in_range = int(row["in_range_cnt"] or 0)
+                    results.append(
+                        evaluate_period_stats(
+                            spec=spec,
+                            count=cnt,
+                            avg_val=avg_val,
+                            min_epoch=min_ep,
+                            max_epoch=max_ep,
+                            in_range_count=in_range,
+                        )
+                    )
+        return results
+
+    def find_largest_recent_gap_minutes(self, hours: int = 24, now_epoch: Optional[int] = None) -> int:
+        if now_epoch is None:
+            resolved_now = int(time.time())
+        else:
+            resolved_now = int(now_epoch)
+        cutoff = resolved_now - int(max(1, hours)) * 3600
+        with self._lock:
+            with self._db_session() as conn:
+                rows = conn.execute(
+                    '''
+                    SELECT epoch FROM readings
+                    WHERE epoch >= ? AND epoch <= ?
+                    ORDER BY epoch ASC
+                    ''',
+                    (cutoff, resolved_now),
+                ).fetchall()
+        if not rows:
+            return int(hours) * 60
+
+        max_gap_sec = 0
+        prev_ep: Optional[int] = None
+        for r in rows:
+            ep = int(r["epoch"])
+            if prev_ep is not None:
+                diff = ep - prev_ep
+                if diff > max_gap_sec:
+                    max_gap_sec = diff
+            prev_ep = ep
+        if prev_ep is not None:
+            tail_diff = resolved_now - prev_ep
+            if tail_diff > max_gap_sec:
+                max_gap_sec = tail_diff
+        return max(0, int(max_gap_sec // 60))

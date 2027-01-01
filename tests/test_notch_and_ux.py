@@ -6,6 +6,7 @@ from wilsung_ai.ui.notch_logic import (
     HOVER_GHOST_DELAY_MS,
     INTERACTION_COOLDOWN_SEC,
     SmartGhostGuard,
+    compute_bottom_left_anchored_pos,
     compute_directional_wave_rect,
     compute_docked_position,
     compute_notch_dodge_target,
@@ -184,6 +185,52 @@ class TestNotchAndUx(unittest.TestCase):
 
         waiting = format_taskbar_title(None, "", False, "mg/dL", "Wilsung AI")
         self.assertEqual(waiting, "Wilsung AI")
+
+
+
+    def test_bottom_left_anchored_compact_morph_position(self) -> None:
+        sl, st, sr, sb = 0, 0, 1920, 1040
+
+        cx, cy = compute_bottom_left_anchored_pos(
+            old_x=1200,
+            old_y=300,
+            old_h=340,
+            new_w=150,
+            new_h=78,
+            screen_left=sl,
+            screen_top=st,
+            screen_right=sr,
+            screen_bottom=sb,
+        )
+        self.assertEqual(cx, 1200)
+        self.assertEqual(cy + 78, 300 + 340)
+
+        fx, fy = compute_bottom_left_anchored_pos(
+            old_x=cx,
+            old_y=cy,
+            old_h=78,
+            new_w=384,
+            new_h=340,
+            screen_left=sl,
+            screen_top=st,
+            screen_right=sr,
+            screen_bottom=sb,
+        )
+        self.assertEqual((fx, fy), (1200, 300))
+
+        clamped_x, clamped_y = compute_bottom_left_anchored_pos(
+            old_x=1800,
+            old_y=10,
+            old_h=78,
+            new_w=384,
+            new_h=340,
+            screen_left=sl,
+            screen_top=st,
+            screen_right=sr,
+            screen_bottom=sb,
+        )
+        self.assertEqual(clamped_x, 1920 - 384)
+        self.assertEqual(clamped_y, 0)
 
 
 if __name__ == "__main__":

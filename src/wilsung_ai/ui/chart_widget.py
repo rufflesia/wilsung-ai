@@ -16,6 +16,7 @@ from PyQt6.QtGui import (
 )
 from PyQt6.QtWidgets import QWidget
 
+from wilsung_ai.analytics import aggregate_bar_buckets
 from wilsung_ai.i18n import I18nManager
 
 
@@ -55,6 +56,25 @@ def get_wave_color(value: Optional[int]) -> QColor:
     return QColor("#FF453A")
 
 
+def _top_rounded_rect_path(rect: QRectF, radius: float) -> QPainterPath:
+    r = min(radius, rect.width() / 2.0, rect.height())
+    x0 = rect.left()
+    y0 = rect.top()
+    x1 = rect.right()
+    y1 = rect.bottom()
+    path = QPainterPath()
+    path.moveTo(x0, y1)
+    path.lineTo(x0, y0 + r)
+    if r > 0.0:
+        path.arcTo(QRectF(x0, y0, 2.0 * r, 2.0 * r), 180.0, -90.0)
+    path.lineTo(x1 - r, y0)
+    if r > 0.0:
+        path.arcTo(QRectF(x1 - 2.0 * r, y0, 2.0 * r, 2.0 * r), 90.0, -90.0)
+    path.lineTo(x1, y1)
+    path.closeSubpath()
+    return path
+
+
 class GlucoseChartWidget(QWidget):
     def __init__(self, i18n: I18nManager, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -77,8 +97,10 @@ class GlucoseChartWidget(QWidget):
         }
 
         self._points: List[Tuple[QPointF, Dict[str, Any]]] = []
+        self._bar_items: List[Tuple[QRectF, QPointF, Dict[str, Any]]] = []
         self._event_markers: List[Tuple[QPointF, Dict[str, Any]]] = []
         self._hovered_point: Optional[Tuple[QPointF, Dict[str, Any]]] = None
+        self._hovered_bar: Optional[Tuple[QRectF, QPointF, Dict[str, Any]]] = None
         self._hovered_event: Optional[Tuple[QPointF, Dict[str, Any]]] = None
 
         self._data_revision: int = 0
@@ -123,6 +145,7 @@ class GlucoseChartWidget(QWidget):
         self._events = filtered_events
 
         self._hovered_point = None
+        self._hovered_bar = None
         self._hovered_event = None
         self._invalidate_cache()
         self.update()
@@ -130,6 +153,8 @@ class GlucoseChartWidget(QWidget):
     def set_chart_mode(self, mode: str) -> None:
         if mode in CHART_MODES and mode != self._chart_mode:
             self._chart_mode = mode
+            self._hovered_point = None
+            self._hovered_bar = None
             self._invalidate_cache()
             self.update()
 
@@ -203,25 +228,47 @@ class GlucoseChartWidget(QWidget):
                 best_ev_dist = d2
                 best_ev = (pt, ev)
 
+        best_bar: Optional[Tuple[QRectF, QPointF, Dict[str, Any]]] = None
         best_pt: Optional[Tuple[QPointF, Dict[str, Any]]] = None
-        if best_ev is None:
-            best_pt_dist = 18.0 * 18.0
-            for pt, reading in self._points:
-                dx = pt.x() - pos.x()
-                dy = pt.y() - pos.y()
-                d2 = dx * dx + dy * dy
-                if d2 < best_pt_dist:
-                    best_pt_dist = d2
-                    best_pt = (pt, reading)
 
-        if best_ev != self._hovered_event or best_pt != self._hovered_point:
+        if best_ev is None:
+            if self._chart_mode == "step_bars":
+                best_dx = 16.0
+                for rect_b, top_pt, bucket in self._bar_items:
+                    hit_rect = rect_b.adjusted(-2.5, -14.0, 2.5, 4.0)
+                    if hit_rect.contains(pos):
+                        dx = abs(top_pt.x() - pos.x())
+                        if dx < best_dx:
+                            best_dx = dx
+                            best_bar = (rect_b, top_pt, bucket)
+            else:
+                best_pt_dist = 18.0 * 18.0
+                for pt, reading in self._points:
+                    dx = pt.x() - pos.x()
+                    dy = pt.y() - pos.y()
+                    d2 = dx * dx + dy * dy
+                    if d2 < best_pt_dist:
+                        best_pt_dist = d2
+                        best_pt = (pt, reading)
+
+        if (
+            best_ev != self._hovered_event
+            or best_pt != self._hovered_point
+            or best_bar != self._hovered_bar
+        ):
             self._hovered_event = best_ev
             self._hovered_point = best_pt
+            self._hovered_bar = best_bar
             self.update()
 
     def leaveEvent(self, event) -> None:
-        if self._hovered_point is not None or self._hovered_event is not None:
+        if (
+            self._hovered_point is not None
+            or self._hovered_event is not None
+            or self._hovered_bar is not None
+        ):
             self._hovered_point = None
+            self._hovered_bar = None
             self._hovered_event = None
             self.update()
         super().leaveEvent(event)
@@ -423,6 +470,7 @@ class GlucoseChartWidget(QWidget):
             )
 
         self._points.clear()
+        self._bar_items.clear()
         self._event_markers.clear()
 
         if not self._readings:
@@ -501,15 +549,55 @@ class GlucoseChartWidget(QWidget):
                     painter.drawPath(line_path)
 
         elif self._chart_mode == "step_bars":
-            bar_w = max(1.6, min(5.5, plot.width() / max(18.0, float(len(self._points)) * 1.6)))
-            for pt, r in self._points:
-                c = get_glucose_color(int(r["value"]))
-                bar_c = QColor(c)
-                bar_c.setAlpha(165)
-                bar_rect = QRectF(pt.x() - bar_w / 2.0, pt.y(), bar_w, max(2.0, plot.bottom() - pt.y()))
+            buckets = aggregate_bar_buckets(self._readings, start_ts, now_ts, self._hours)
+            if self._hours <= 1:
+                max_slots = 12
+            elif self._hours <= 3:
+                max_slots = 36
+            else:
+                max_slots = 24
+            slot_pitch = plot.width() / float(max(12, max_slots))
+            bar_w = max(3.6, min(9.5, slot_pitch * 0.68))
+
+            for bucket in buckets:
+                x_ratio = (float(bucket["center_epoch"]) - start_ts) / span_x
+                bx = plot.left() + max(0.0, min(1.0, x_ratio)) * plot.width()
+                bx = max(plot.left() + bar_w / 2.0, min(plot.right() - bar_w / 2.0, bx))
+                avg_v = float(bucket["avg_value"])
+                by = map_y(avg_v)
+                bar_h = max(3.0, plot.bottom() - by)
+                bar_rect = QRectF(bx - bar_w / 2.0, by, bar_w, bar_h)
+
+                base_c = get_glucose_color(int(round(avg_v)))
+                b_grad = QLinearGradient(0, bar_rect.top(), 0, bar_rect.bottom())
+                top_c = QColor(base_c)
+                top_c.setAlpha(215)
+                bot_c = QColor(base_c)
+                bot_c.setAlpha(45)
+                b_grad.setColorAt(0.0, top_c)
+                b_grad.setColorAt(1.0, bot_c)
+
+                b_path = _top_rounded_rect_path(bar_rect, min(3.0, bar_w / 2.0))
                 painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(bar_c)
-                painter.drawRoundedRect(bar_rect, bar_w / 2.0, bar_w / 2.0)
+                painter.setBrush(b_grad)
+                painter.drawPath(b_path)
+
+                cap_c = QColor(base_c)
+                cap_c.setAlpha(245)
+                painter.setPen(QPen(cap_c, 1.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                painter.drawLine(
+                    QPointF(bar_rect.left() + 1.0, bar_rect.top() + 0.8),
+                    QPointF(bar_rect.right() - 1.0, bar_rect.top() + 0.8),
+                )
+
+                if int(bucket["count"]) > 1 and (float(bucket["max_value"]) - float(bucket["min_value"])) >= 12.0:
+                    y_hi = map_y(float(bucket["max_value"]))
+                    y_lo = map_y(float(bucket["min_value"]))
+                    whisker_pen = QPen(QColor(248, 250, 252, 85), 1.1)
+                    painter.setPen(whisker_pen)
+                    painter.drawLine(QPointF(bx, y_hi), QPointF(bx, y_lo))
+
+                self._bar_items.append((bar_rect, QPointF(bx, by), bucket))
 
         dot_radius = self._dot_radius_for_hours()
         if self._chart_mode == "dots_only":
@@ -523,13 +611,14 @@ class GlucoseChartWidget(QWidget):
         for idx, (pt, r) in enumerate(self._points):
             c = get_glucose_color(int(r["value"]))
             if idx == last_idx:
-                halo = QColor(c)
-                halo.setAlpha(75)
-                painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(halo)
-                painter.drawEllipse(pt, 5.8, 5.8)
-                painter.setBrush(c)
-                painter.drawEllipse(pt, 3.2, 3.2)
+                if self._chart_mode != "step_bars":
+                    halo = QColor(c)
+                    halo.setAlpha(75)
+                    painter.setPen(Qt.PenStyle.NoPen)
+                    painter.setBrush(halo)
+                    painter.drawEllipse(pt, 5.8, 5.8)
+                    painter.setBrush(c)
+                    painter.drawEllipse(pt, 3.2, 3.2)
             elif self._chart_mode != "step_bars":
                 if self._chart_mode == "smooth_area" and self._hours >= 12:
                     continue
@@ -597,7 +686,10 @@ class GlucoseChartWidget(QWidget):
         painter.drawPixmap(0, 0, cached_pix)
 
         if self._waves and self._points:
-            last_pt = self._points[-1][0]
+            if self._chart_mode == "step_bars" and self._bar_items:
+                last_pt = self._bar_items[-1][1]
+            else:
+                last_pt = self._points[-1][0]
             now_mono = time.monotonic()
             for w in self._waves:
                 elapsed = now_mono - w["start"]
@@ -620,6 +712,24 @@ class GlucoseChartWidget(QWidget):
             self._draw_event_shape(painter, h_pt, h_ev, True)
             tip_text = self._format_event_tooltip(h_ev)
             self._draw_tooltip(painter, rect, h_pt, tip_text, h_color)
+        elif self._hovered_bar is not None:
+            b_rect, b_top, bucket = self._hovered_bar
+            avg_v = float(bucket["avg_value"])
+            h_color = get_glucose_color(int(round(avg_v)))
+            hi_path = _top_rounded_rect_path(b_rect, min(3.0, b_rect.width() / 2.0))
+            painter.setPen(QPen(QColor(248, 250, 252, 220), 1.2))
+            painter.setBrush(QColor(255, 255, 255, 36))
+            painter.drawPath(hi_path)
+            if int(bucket["count"]) > 1:
+                t1 = datetime.fromtimestamp(int(bucket["start_epoch"])).strftime("%H:%M")
+                t2 = datetime.fromtimestamp(int(bucket["end_epoch"])).strftime("%H:%M")
+                lo_i = int(round(float(bucket["min_value"])))
+                hi_i = int(round(float(bucket["max_value"])))
+                tip_text = f"Ø {int(round(avg_v))} ({lo_i}–{hi_i}) · {t1}–{t2}"
+            else:
+                t_str = datetime.fromtimestamp(int(bucket["start_epoch"])).strftime("%H:%M")
+                tip_text = f"{int(round(avg_v))} mg/dL · {t_str}"
+            self._draw_tooltip(painter, rect, b_top, tip_text, h_color)
         elif self._hovered_point is not None:
             h_pt, h_r = self._hovered_point
             h_color = get_glucose_color(int(h_r["value"]))

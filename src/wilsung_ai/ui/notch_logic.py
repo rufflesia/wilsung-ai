@@ -281,3 +281,21 @@ class SmartGhostGuard:
         if (float(now) - self._last_move_ts) < self.dwell_sec:
             return False
         return True
+
+
+def compute_bottom_left_anchored_pos(
+    old_x: int,
+    old_y: int,
+    old_h: int,
+    new_w: int,
+    new_h: int,
+    screen_left: int,
+    screen_top: int,
+    screen_right: int,
+    screen_bottom: int,
+) -> Tuple[int, int]:
+    desired_x = int(old_x)
+    desired_y = int(old_y) + int(old_h) - int(new_h)
+    clamped_x = clamp_int(desired_x, screen_left, screen_right - new_w)
+    clamped_y = clamp_int(desired_y, screen_top, screen_bottom - new_h)
+    return clamped_x, clamped_y

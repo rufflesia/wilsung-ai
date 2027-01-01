@@ -158,6 +158,10 @@ class TestConcurrencyStress(unittest.TestCase):
             for msg in received_errors:
                 self.assertNotIn("secret_tok_999", msg)
 
+            svc._initial_backfill_done = False
+            svc._consecutive_failures = 2
+            self.assertEqual(svc._compute_wait_interval(), 10)
+            svc._initial_backfill_done = True
             svc._consecutive_failures = 0
             self.assertEqual(svc._compute_wait_interval(), 30)
             svc._consecutive_failures = 2
