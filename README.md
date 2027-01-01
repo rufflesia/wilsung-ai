@@ -41,37 +41,6 @@ Drag Compact (Number-Only) Mode to the **top**, **left**, or **right** screen ed
 
 ---
 
-## What's New in `v0.2.2` — *Analytics, Backfill & Smooth Morph*
-
-- **In-Place Bottom-Left Morph Transition:** Switching between Full and Compact (Number-Only) modes now morphs smoothly in-place anchored at the **bottom-left** corner on a single union surface (`QVariantAnimation`, zero sliding from off-screen or far edges, zero Windows DWM flicker).
-- **Single Smooth Cached Gaussian Drop Shadow:** Replaced multi-ring vector outlines with a one-shot cached HiDPI `QGraphicsBlurEffect` shadow pixmap (`DestinationOut` card cutout + docked-edge clipping) for a completely smooth, band-free shadow at near-zero CPU cost.
-- **Clean Time-Bucketed Bar Chart (`12h` & `24h` Fix):** Upgraded `step_bars` mode with automatic time-bucket aggregation (`15m` for 6h, `30m` for 12h, `60m` for 24h), rounded-top vertical gradient bars, min–max range whiskers, and interactive bar hover tooltips.
-- **Reliable PC Boot & Sleep/Wake History Backfill:** Fixed silent boot-time network failures falsely marking 24-hour backfill as complete; added rapid 10s boot retry, wall-clock sleep/wake jump detection, and dynamic gap-aware backfill (up to 24h via Dexcom Share and multi-day EGV backfill when API v3 is enabled).
-- **Multi-Period Average Glucose Bar (`3d · 1w · 1m · 3m · 1y`):** Added indexed SQLite average glucose analytics (`analytics.py` + `storage.py`) that automatically unlocks each period once sufficient data span and reading count are reached, showing color-coded averages in Full Mode with Time-in-Range (`TIR%`) and clinical `GMI%` tooltips.
-
----
-
-## What's New in `v0.2.1` — *Curved Notch & Performance*
-
-- **Curved Flared Notch Silhouette (`build_notch_path`):** Docked top, left, and right notches now feature smooth $G^1$ concave shoulders flaring seamlessly into the screen edge (narrower tip, wider edge join), with matching curved inward pulse ripples.
-- **Upright Trend Arrows on Side Notches:** Vertical left/right notches rotate only the glucose value by 90° while keeping trend arrows (`↑`, `↗`, `→`, `↘`, `↓`) upright so rising/falling directions are always crystal clear.
-- **Continuous Pull-to-Undock Dragging:** Fixed mouse-grab drop when pulling out of side/top notches by using explicit drag mouse capture (`grabMouse`/`releaseMouse`), transparent-for-mouse display labels, synchronous `sizeHint()` resizing, and deferred tray menu updates.
-- **Smart Activity-Aware Ghost Mode (`2.0s` Delay):** Increased hover-ghost stillness threshold to **2.0 seconds** and added `SmartGhostGuard` — active cursor movement resets the timer, hovering over buttons or opening drawers suppresses ghosting, and clicking/scrolling activates a **3.0s interaction cooldown**.
-- **Rendering & Transition Optimizations:** Replaced CPU-heavy `QGraphicsDropShadowEffect` offscreen blurs with lightweight layered vector shadows, added HiDPI `QPixmap` static-layer caching in `GlucoseChartWidget` (zero re-rasterization on tooltip hover or wave ticks), deduplicated 15-second UI style/font repaints, and added smooth slide + opacity transitions across Full/Compact and Notch Dodge switches.
-
----
-
-## What's New in `v0.2.0` — *Smart Notch & Ghost UX*
-
-- **Edge-Docked Dynamic Notch (Number-Only Mode):** Drag the compact widget to the **top**, **left**, or **right** screen edge to snap it flush into a hardware-style notch. On the left and right edges, the notch automatically turns vertical with crisp **90°-rotated typography**.
-- **Edge-Constrained Sliding & Pull-to-Undock:** Hold and slide a docked notch freely along its edge (left/right at the top, up/down on the sides). Pull inward toward the center of the screen to pop smoothly back into floating mode.
-- **Inward Directional Pulse Waves:** When docked as a notch, incoming glucose waves radiate strictly **into the screen** (downward from the top, leftward from the right, rightward from the left) — **Yellow** in target range (`70–180 mg/dL`) and **Red** out of range.
-- **Hover Click-Through Ghost Mode:** Rest your cursor over the floating widget without clicking (`1.0s`) and it gently fades to a faint ghost outline while letting clicks pass straight through to windows behind it (native `WS_EX_TRANSPARENT` on Windows, zero flicker). Move the cursor away to restore automatically.
-- **Notch Auto-Dodge:** Hover over a docked notch without clicking (`0.85s`) and it moves out of your way — **right ↔ left exact opposite**, or **top → right-middle** — then returns automatically once your cursor leaves the original spot.
-- **Range Selector & Taskbar Label Polish:** Switched the `1h / 3h / 6h / 12h / 24h` track to exclusive `QButtonGroup` (`:checked`) with `NoFocus` to eliminate yellow outline artifacts, auto-fitted the live taskbar badge, and tightened the taskbar label (`118 ↗ mg/dL`) so it fits cleanly without truncation.
-
----
-
 ## What's New in `v0.1.0` — *More Security*
 
 - **AES-256-GCM Encryption at Rest (`security.py`):** Dexcom passwords, OAuth2 tokens, `glucose_history.json`, `events_history.json` (plus `.bak` backups), and SQLite free-text event notes are encrypted with authenticated AES-256-GCM. The master key is protected via **Windows DPAPI** on Windows and strict `0600` owner-only permissions on Linux (with automatic migration from `v0.0.1` plaintext files).
