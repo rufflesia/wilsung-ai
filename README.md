@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v0.4.0%20Widget%2B-FDBA12?style=for-the-badge&labelColor=0B172A" alt="Version v0.4.0 Widget+" />
+  <img src="https://img.shields.io/badge/version-v0.4.1%20Widget%2B-FDBA12?style=for-the-badge&labelColor=0B172A" alt="Version v0.4.1 Widget+" />
   <img src="https://img.shields.io/badge/license-GPL--3.0-182D4F?style=for-the-badge&labelColor=0B172A&logo=gnu&logoColor=FDBA12" alt="License GPL-3.0" />
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-182D4F?style=for-the-badge&labelColor=0B172A&logo=linux&logoColor=FDBA12" alt="Platform Windows and Linux" />
   <img src="https://img.shields.io/badge/encryption-AES--256--GCM-182D4F?style=for-the-badge&labelColor=0B172A" alt="Encryption AES-256-GCM" />
@@ -20,18 +20,18 @@
 
 ---
 
-## What's New in `v0.4.0` — *Widget+*
+## What's New in `v0.4.1` — *Widget+*
 
-- **Official Rebrand to Wirsung AI:** Renamed the package, desktop executables, installers, branding banner, onboarding walkthroughs, and localizations to **Wirsung AI**, with automatic backward-compatible key and encrypted-archive migration for existing users.
-- **Elastic Pinned Notch Pull & Pop Bounce:** Pulling a docked notch inward keeps the attached edge pinned flush while the free edge stretches elastically (`+9.5 px`), the perpendicular sides gently squeeze inward, and the free rim thickens and glows in luminous gold. Breaking free triggers a crisp **240 ms** shrink-and-expand spring bounce as the floating pill takes over smoothly under your cursor.
-- **Polished Multi-Style Glucose Charts:** Upgraded all 4 chart modes with layered glass gradients, subtle `125 mg/dL` & vertical time guides, clamped monotone smooth curves with dual-pass glow strokes, ringed high-contrast data points, crisp min–max range bar caps, a radial current-reading beacon, and an interactive vertical hover crosshair.
-- **Tighter Reading Pulse Ripples:** Reduced both outer widget wave reach (`5.2 px` compact / `6.8 px` full) and inner chart ripple radius so new-reading feedback stays crisp, subtle, and close to the card.
+- **Tapered Geometric Notch Pull Highlight (`build_free_edge_crescent_path`):** Replaced the uniform thick edge stroke with an analytical elliptical crescent clipped strictly inside the notch silhouette. As you pull inward, the free edge glows and thickens in gold while tapering smoothly to **zero width** along both curved corners — zero overflow and natural geometric conformity.
+- **Pop-Bounce Collapse & Invisibility Fix:** Fixed the undock spring animation bug where hiding the card inside a `SetFixedSize` layout collapsed the window and temporarily made the widget invisible. The bounce now locks the exact window dimensions, renders a crisp HiDPI `QPixmap` via `card.render()`, and scales smoothly around its center before seamlessly handing control back.
+- **Clean Classic Chart Dots & Line Clarity:** Restored crisp borderless glucose dots, clean single-pass line strokes, and the classic soft halo on the latest reading while keeping the layered glass chart background, subtle `125 mg/dL` & vertical time guides, clamped smooth curve, polished time-bucketed bars, and hover crosshair.
+- **Compact Reading Waves & Wirsung AI Brand:** Tighter outer (`5.2 px` / `6.8 px`) and chart pulse ripples with full **Wirsung AI** naming and automatic legacy key/archive migration.
 
 ---
 
 ## Smart Edge-Docked Notch & Auto-Dodge
 
-Drag Compact (Number-Only) Mode to the **top**, **left**, or **right** screen edge to snap it seamlessly into a curved hardware-style notch. Side notches rotate only the glucose value by 90° while keeping trend arrows upright, radiate tight pulse waves strictly **inward**, auto-dodge to the opposite edge on hover, and stretch elastically with a glowing gold free rim before popping cleanly back into floating or full mode:
+Drag Compact (Number-Only) Mode to the **top**, **left**, or **right** screen edge to snap it seamlessly into a curved hardware-style notch. Side notches rotate only the glucose value by 90° while keeping trend arrows upright, radiate tight pulse waves strictly **inward**, auto-dodge to the opposite edge on hover, and stretch elastically with a tapered golden crescent rim before popping cleanly back into floating or full mode:
 
 <p align="center">
   <img src="assets/guides/smart_notch_demo.gif" alt="Wirsung AI Smart Notch — 1. Edge-Docked Curved Notch, 2. Compact Inward Waves, 3. Hover Auto-Dodge, 4. Elastic Pull-to-Undock & Top-Right Morph" width="80%" />
@@ -67,20 +67,20 @@ Pre-built **Windows** and **Linux** installers are built automatically by **GitH
 
 ### Windows
 Download from [**GitHub Releases**](../../releases):
-- **`WirsungAI-v0.4.0-Windows-Installer.exe`** — Custom Wirsung AI GUI Installer & Uninstaller (`%LOCALAPPDATA%\WirsungAI`, no admin rights needed).
-- **`WirsungAI-v0.4.0-Windows-Setup.exe`** — Native Windows Inno Setup wizard.
-- **`WirsungAI-v0.4.0-Windows-Portable.zip`** — Standalone portable `.exe` bundle.
+- **`WirsungAI-v0.4.1-Windows-Installer.exe`** — Custom Wirsung AI GUI Installer & Uninstaller (`%LOCALAPPDATA%\WirsungAI`, no admin rights needed).
+- **`WirsungAI-v0.4.1-Windows-Setup.exe`** — Native Windows Inno Setup wizard.
+- **`WirsungAI-v0.4.1-Windows-Portable.zip`** — Standalone portable `.exe` bundle.
 
 ### Linux (Ubuntu / Debian & x86_64)
 - **Debian / Ubuntu (`.deb`):**
   ```bash
-  sudo apt install ./WirsungAI-v0.4.0-Linux-amd64.deb
+  sudo apt install ./WirsungAI-v0.4.1-Linux-amd64.deb
   wirsung-ai
   ```
 - **Universal Linux (`.tar.gz`):**
   ```bash
-  tar -xzf WirsungAI-v0.4.0-Linux-x86_64.tar.gz
-  cd wirsung-ai-v0.4.0-linux-x86_64
+  tar -xzf WirsungAI-v0.4.1-Linux-x86_64.tar.gz
+  cd wirsung-ai-v0.4.1-linux-x86_64
   ./install-linux.sh
   ```
 

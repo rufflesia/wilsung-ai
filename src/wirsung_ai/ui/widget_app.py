@@ -339,10 +339,11 @@ def build_notch_path(
     return path
 
 
-def build_free_edge_highlight_path(
+def build_free_edge_crescent_path(
     rect: QRectF,
     dock_edge: Optional[str],
     radius: float,
+    thickness: float,
     flare: float = NOTCH_FLARE_PX,
 ) -> QPainterPath:
     x0 = rect.left()
@@ -353,40 +354,67 @@ def build_free_edge_highlight_path(
     h = max(1.0, rect.height())
     path = QPainterPath()
 
+    if thickness <= 0.05:
+        return path
+
     if dock_edge == "top":
         f = compute_notch_flare(w, h, "top", flare)
         inner_w = max(2.0, w - 2.0 * f)
         r = min(radius, inner_w * 0.45, max(1.0, h - f) * 0.88)
+        if r <= 0.5:
+            return path
+        d = min(float(thickness), max(0.3, r * 0.52))
+        ry_in = max(0.4, r - d)
+
         path.moveTo(x1 - f, y1 - r)
-        if r > 0.0:
-            path.arcTo(QRectF(x1 - f - 2.0 * r, y1 - 2.0 * r, 2.0 * r, 2.0 * r), 0.0, -90.0)
+        path.arcTo(QRectF(x1 - f - 2.0 * r, y1 - 2.0 * r, 2.0 * r, 2.0 * r), 0.0, -90.0)
         path.lineTo(x0 + f + r, y1)
-        if r > 0.0:
-            path.arcTo(QRectF(x0 + f, y1 - 2.0 * r, 2.0 * r, 2.0 * r), 270.0, -90.0)
+        path.arcTo(QRectF(x0 + f, y1 - 2.0 * r, 2.0 * r, 2.0 * r), 270.0, -90.0)
+
+        path.arcTo(QRectF(x0 + f, y1 - r - ry_in, 2.0 * r, 2.0 * ry_in), 180.0, 90.0)
+        path.lineTo(x1 - f - r, y1 - d)
+        path.arcTo(QRectF(x1 - f - 2.0 * r, y1 - r - ry_in, 2.0 * r, 2.0 * ry_in), 270.0, 90.0)
+        path.closeSubpath()
         return path
 
     if dock_edge == "left":
         f = compute_notch_flare(w, h, "left", flare)
         inner_h = max(2.0, h - 2.0 * f)
         r = min(radius, inner_h * 0.45, max(1.0, w - f) * 0.88)
+        if r <= 0.5:
+            return path
+        d = min(float(thickness), max(0.3, r * 0.52))
+        rx_in = max(0.4, r - d)
+
         path.moveTo(x1 - r, y0 + f)
-        if r > 0.0:
-            path.arcTo(QRectF(x1 - 2.0 * r, y0 + f, 2.0 * r, 2.0 * r), 90.0, -90.0)
+        path.arcTo(QRectF(x1 - 2.0 * r, y0 + f, 2.0 * r, 2.0 * r), 90.0, -90.0)
         path.lineTo(x1, y1 - f - r)
-        if r > 0.0:
-            path.arcTo(QRectF(x1 - 2.0 * r, y1 - f - 2.0 * r, 2.0 * r, 2.0 * r), 0.0, -90.0)
+        path.arcTo(QRectF(x1 - 2.0 * r, y1 - f - 2.0 * r, 2.0 * r, 2.0 * r), 0.0, -90.0)
+
+        path.arcTo(QRectF(x1 - r - rx_in, y1 - f - 2.0 * r, 2.0 * rx_in, 2.0 * r), 270.0, 90.0)
+        path.lineTo(x1 - d, y0 + f + r)
+        path.arcTo(QRectF(x1 - r - rx_in, y0 + f, 2.0 * rx_in, 2.0 * r), 0.0, 90.0)
+        path.closeSubpath()
         return path
 
     if dock_edge == "right":
         f = compute_notch_flare(w, h, "right", flare)
         inner_h = max(2.0, h - 2.0 * f)
         r = min(radius, inner_h * 0.45, max(1.0, w - f) * 0.88)
+        if r <= 0.5:
+            return path
+        d = min(float(thickness), max(0.3, r * 0.52))
+        rx_in = max(0.4, r - d)
+
         path.moveTo(x0 + r, y1 - f)
-        if r > 0.0:
-            path.arcTo(QRectF(x0, y1 - f - 2.0 * r, 2.0 * r, 2.0 * r), 270.0, -90.0)
+        path.arcTo(QRectF(x0, y1 - f - 2.0 * r, 2.0 * r, 2.0 * r), 270.0, -90.0)
         path.lineTo(x0, y0 + f + r)
-        if r > 0.0:
-            path.arcTo(QRectF(x0, y0 + f, 2.0 * r, 2.0 * r), 180.0, -90.0)
+        path.arcTo(QRectF(x0, y0 + f, 2.0 * r, 2.0 * r), 180.0, -90.0)
+
+        path.arcTo(QRectF(x0 + r - rx_in, y0 + f, 2.0 * rx_in, 2.0 * r), 90.0, 90.0)
+        path.lineTo(x0 + d, y1 - f - r)
+        path.arcTo(QRectF(x0 + r - rx_in, y1 - f - 2.0 * r, 2.0 * rx_in, 2.0 * r), 180.0, 90.0)
+        path.closeSubpath()
         return path
 
     return path
@@ -795,19 +823,31 @@ class BrandCardFrame(QFrame):
 
         if self._dock_edge is not None and self._pull_tension > 0.03:
             t_glow = self._pull_tension
-            rim_path = build_free_edge_highlight_path(rect, self._dock_edge, self._corner_radius)
+            painter.save()
+            painter.setClipPath(clip_path)
+            painter.setPen(Qt.PenStyle.NoPen)
 
-            outer_glow = QColor("#FDBA12")
-            outer_glow.setAlpha(int(round(45.0 + t_glow * 90.0)))
-            glow_pen = QPen(outer_glow, 3.2 + t_glow * 3.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
-            painter.setPen(glow_pen)
-            painter.drawPath(rim_path)
+            soft_thick = 2.0 + t_glow * 4.0
+            soft_path = build_free_edge_crescent_path(rect, self._dock_edge, self._corner_radius, soft_thick)
+            soft_col = QColor("#FDBA12")
+            soft_col.setAlpha(int(round(36.0 + t_glow * 78.0)))
+            painter.fillPath(soft_path, soft_col)
 
-            core_gold = QColor("#FFD23F")
-            core_gold.setAlpha(int(round(110.0 + t_glow * 145.0)))
-            core_pen = QPen(core_gold, 1.6 + t_glow * 2.1, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
-            painter.setPen(core_pen)
-            painter.drawPath(rim_path)
+            core_thick = 1.0 + t_glow * 2.2
+            core_path = build_free_edge_crescent_path(rect, self._dock_edge, self._corner_radius, core_thick)
+            if self._dock_edge == "top":
+                rim_grad = QLinearGradient(rect.left(), rect.bottom(), rect.right(), rect.bottom())
+            else:
+                rim_grad = QLinearGradient(rect.left(), rect.top(), rect.left(), rect.bottom())
+            tip_col = QColor("#FDBA12")
+            tip_col.setAlpha(int(round(65.0 + t_glow * 110.0)))
+            mid_col = QColor("#FFD23F")
+            mid_col.setAlpha(int(round(135.0 + t_glow * 120.0)))
+            rim_grad.setColorAt(0.0, tip_col)
+            rim_grad.setColorAt(0.5, mid_col)
+            rim_grad.setColorAt(1.0, tip_col)
+            painter.fillPath(core_path, rim_grad)
+            painter.restore()
 
         painter.restore()
 
@@ -1025,12 +1065,22 @@ class GlucoseWidget(QWidget):
         self.outer_layout.activate()
         self.adjustSize()
 
+    def _restore_layout_after_bounce(self) -> None:
+        if self._morph_state is not None:
+            return
+        self.card.show()
+        self.setMinimumSize(0, 0)
+        self.setMaximumSize(16777215, 16777215)
+        self.outer_layout.setSizeConstraint(QLayout.SizeConstraint.SetFixedSize)
+        self.root_layout.activate()
+        self.outer_layout.activate()
+        self.adjustSize()
+
     def _cancel_pop_bounce(self) -> None:
         self._pop_bounce_anim.stop()
         if self._pop_bounce_state is not None:
             self._pop_bounce_state = None
-            if self._morph_state is None:
-                self.card.show()
+            self._restore_layout_after_bounce()
             self.update()
 
     def _start_pop_bounce(self) -> None:
@@ -1038,20 +1088,39 @@ class GlucoseWidget(QWidget):
         if self._morph_state is not None:
             return
         self.card.show()
-        pill_pix = self.card.grab()
+        self.root_layout.activate()
+        self.outer_layout.activate()
+        self.adjustSize()
+
+        card_geom = self.card.geometry()
+        cw = int(card_geom.width())
+        ch = int(card_geom.height())
+        win_size = self.size()
+        if cw < 16 or ch < 16 or win_size.width() < 24 or win_size.height() < 24:
+            return
+
+        dpr = max(1.0, float(self.devicePixelRatioF()))
+        pill_pix = QPixmap(max(1, int(round(cw * dpr))), max(1, int(round(ch * dpr))))
+        pill_pix.setDevicePixelRatio(dpr)
+        pill_pix.fill(Qt.GlobalColor.transparent)
+        self.card.render(pill_pix)
         if pill_pix.isNull():
             return
+
         self._pop_bounce_state = {
             "pix": pill_pix,
-            "rect": QRectF(self.card.geometry()),
+            "rect": QRectF(card_geom),
             "progress": 0.0,
         }
+        self.outer_layout.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
+        self.setFixedSize(win_size)
         self.card.hide()
         self._pop_bounce_anim.stop()
-        self._pop_bounce_anim.setDuration(240)
+        self._pop_bounce_anim.setDuration(230)
         self._pop_bounce_anim.setStartValue(0.0)
         self._pop_bounce_anim.setEndValue(1.0)
         self._pop_bounce_anim.start()
+        self.update()
 
     def _on_pop_bounce_tick(self, value: Any) -> None:
         if self._pop_bounce_state is not None:
@@ -1061,8 +1130,7 @@ class GlucoseWidget(QWidget):
     def _on_pop_bounce_finished(self) -> None:
         if self._pop_bounce_state is not None:
             self._pop_bounce_state = None
-            if self._morph_state is None:
-                self.card.show()
+            self._restore_layout_after_bounce()
             self._invalidate_shadow_cache()
             self.update()
 
@@ -1721,12 +1789,11 @@ class GlucoseWidget(QWidget):
         sx, sy = compute_pop_bounce_scale(float(state["progress"]))
         cx = rect.center().x()
         cy = rect.center().y()
-        scaled_w = rect.width() * sx
-        scaled_h = rect.height() * sy
-        target = QRectF(cx - scaled_w / 2.0, cy - scaled_h / 2.0, scaled_w, scaled_h)
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-        painter.drawPixmap(target, pix, QRectF(0.0, 0.0, float(pix.width()), float(pix.height())))
+        painter.translate(cx, cy)
+        painter.scale(sx, sy)
+        painter.drawPixmap(QPointF(-rect.width() / 2.0, -rect.height() / 2.0), pix)
         painter.restore()
 
     def paintEvent(self, event) -> None:
@@ -3187,7 +3254,10 @@ class GlucoseWidget(QWidget):
 
         new_pos = global_pt - self._drag_offset
         if self._compact_mode:
-            cg = self.card.visual_rect_in_parent()
+            if self._pop_bounce_state is not None:
+                cg = self._pop_bounce_state["rect"]
+            else:
+                cg = self.card.visual_rect_in_parent()
             c_left = int(round(new_pos.x() + cg.left()))
             c_top = int(round(new_pos.y() + cg.top()))
             c_right = int(round(c_left + cg.width()))

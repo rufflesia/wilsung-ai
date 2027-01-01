@@ -13,7 +13,6 @@ from PyQt6.QtGui import (
     QPen,
     QPixmap,
     QPolygonF,
-    QRadialGradient,
 )
 from PyQt6.QtWidgets import QWidget
 
@@ -594,23 +593,13 @@ class GlucoseChartWidget(QWidget):
                     grad.setColorAt(1.0, c_bot)
                     painter.fillPath(fill_path, grad)
 
-                    glow_c = QColor(latest_color)
                     if self._chart_mode == "smooth_area":
-                        glow_c.setAlpha(56)
                         line_color = QColor(latest_color)
-                        line_color.setAlpha(242)
-                        line_w = 2.15
+                        line_color.setAlpha(225)
+                        line_w = 2.0
                     else:
-                        glow_c.setAlpha(36)
-                        line_color = QColor(248, 250, 252, 185)
-                        line_w = 1.65
-
-                    glow_pen = QPen(glow_c, line_w + 3.2)
-                    glow_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-                    glow_pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-                    painter.setPen(glow_pen)
-                    painter.setBrush(Qt.BrushStyle.NoBrush)
-                    painter.drawPath(line_path)
+                        line_color = QColor(248, 250, 252, 170)
+                        line_w = 1.6
 
                     line_pen = QPen(line_color, line_w)
                     line_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
@@ -693,33 +682,20 @@ class GlucoseChartWidget(QWidget):
             c = get_glucose_color(int(r["value"]))
             if idx == last_idx:
                 if self._chart_mode != "step_bars":
-                    beacon_grad = QRadialGradient(pt, 8.5)
-                    b_in = QColor(c)
-                    b_in.setAlpha(115)
-                    b_out = QColor(c)
-                    b_out.setAlpha(0)
-                    beacon_grad.setColorAt(0.0, b_in)
-                    beacon_grad.setColorAt(1.0, b_out)
+                    halo = QColor(c)
+                    halo.setAlpha(75)
                     painter.setPen(Qt.PenStyle.NoPen)
-                    painter.setBrush(beacon_grad)
-                    painter.drawEllipse(pt, 8.5, 8.5)
-
-                    painter.setPen(QPen(QColor(248, 250, 252, 225), 1.3))
+                    painter.setBrush(halo)
+                    painter.drawEllipse(pt, 5.8, 5.8)
                     painter.setBrush(c)
-                    painter.drawEllipse(pt, 3.4, 3.4)
+                    painter.drawEllipse(pt, 3.2, 3.2)
             elif self._chart_mode != "step_bars":
                 if self._chart_mode == "smooth_area" and self._hours >= 12:
                     continue
                 if min_dot_dx > 0.0 and (pt.x() - last_drawn_x) < min_dot_dx:
                     continue
                 last_drawn_x = pt.x()
-                if self._chart_mode == "dots_only":
-                    aura = QColor(c)
-                    aura.setAlpha(46)
-                    painter.setPen(Qt.PenStyle.NoPen)
-                    painter.setBrush(aura)
-                    painter.drawEllipse(pt, dot_radius + 1.8, dot_radius + 1.8)
-                painter.setPen(QPen(QColor(8, 18, 34, 210), 0.9))
+                painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(c)
                 painter.drawEllipse(pt, dot_radius, dot_radius)
 
@@ -837,14 +813,9 @@ class GlucoseChartWidget(QWidget):
                 cross_pen = QPen(QColor(248, 250, 252, 52), 1.0, Qt.PenStyle.DashLine)
                 painter.setPen(cross_pen)
                 painter.drawLine(QPointF(h_pt.x(), plot.top()), QPointF(h_pt.x(), plot.bottom()))
-            aura = QColor(h_color)
-            aura.setAlpha(72)
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(aura)
-            painter.drawEllipse(h_pt, 7.2, 7.2)
-            painter.setPen(QPen(QColor(248, 250, 252, 235), 1.5))
+            painter.setPen(QPen(QColor(248, 250, 252, 220), 1.5))
             painter.setBrush(h_color)
-            painter.drawEllipse(h_pt, 4.2, 4.2)
+            painter.drawEllipse(h_pt, 4.5, 4.5)
             t_str = datetime.fromtimestamp(int(h_r["epoch"])).strftime("%H:%M")
             tip_text = f"{h_r['value']} mg/dL · {t_str}"
             self._draw_tooltip(painter, rect, h_pt, tip_text, h_color)
