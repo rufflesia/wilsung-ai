@@ -120,7 +120,7 @@ class TestInstallerAndRepoAudit(unittest.TestCase):
         with Image.open(ico_path) as ico:
             self.assertGreaterEqual(ico.size[0], 256)
 
-        for gif_name in ("step1_open_share.gif", "step2_add_follower.gif", "step3_sign_in.gif"):
+        for gif_name in ("step1_open_share.gif", "step2_add_follower.gif", "step3_sign_in.gif", "smart_notch_demo.gif"):
             gp = REPO_ROOT / "assets" / "guides" / gif_name
             self.assertTrue(gp.exists(), f"Missing GIF: {gif_name}")
             with Image.open(gp) as im:

@@ -6,13 +6,15 @@ from wilsung_ai.ui.notch_logic import (
     HOVER_GHOST_DELAY_MS,
     INTERACTION_COOLDOWN_SEC,
     SmartGhostGuard,
-    compute_bottom_left_anchored_pos,
+    compute_pull_tension,
+    compute_top_right_anchored_pos,
     compute_directional_wave_rect,
     compute_docked_position,
     compute_notch_dodge_target,
     compute_notch_flare,
     detect_snap_edge,
     format_taskbar_title,
+    has_hidden_event_filters,
     should_undock_from_edge,
 )
 
@@ -188,13 +190,13 @@ class TestNotchAndUx(unittest.TestCase):
 
 
 
-    def test_bottom_left_anchored_compact_morph_position(self) -> None:
+    def test_top_right_anchored_compact_morph_position(self) -> None:
         sl, st, sr, sb = 0, 0, 1920, 1040
 
-        cx, cy = compute_bottom_left_anchored_pos(
+        cx, cy = compute_top_right_anchored_pos(
             old_x=1200,
             old_y=300,
-            old_h=340,
+            old_w=384,
             new_w=150,
             new_h=78,
             screen_left=sl,
@@ -202,13 +204,13 @@ class TestNotchAndUx(unittest.TestCase):
             screen_right=sr,
             screen_bottom=sb,
         )
-        self.assertEqual(cx, 1200)
-        self.assertEqual(cy + 78, 300 + 340)
+        self.assertEqual(cx + 150, 1200 + 384)
+        self.assertEqual(cy, 300)
 
-        fx, fy = compute_bottom_left_anchored_pos(
+        fx, fy = compute_top_right_anchored_pos(
             old_x=cx,
             old_y=cy,
-            old_h=78,
+            old_w=150,
             new_w=384,
             new_h=340,
             screen_left=sl,
@@ -218,10 +220,10 @@ class TestNotchAndUx(unittest.TestCase):
         )
         self.assertEqual((fx, fy), (1200, 300))
 
-        clamped_x, clamped_y = compute_bottom_left_anchored_pos(
-            old_x=1800,
-            old_y=10,
-            old_h=78,
+        clamped_x, clamped_y = compute_top_right_anchored_pos(
+            old_x=20,
+            old_y=900,
+            old_w=150,
             new_w=384,
             new_h=340,
             screen_left=sl,
@@ -229,8 +231,20 @@ class TestNotchAndUx(unittest.TestCase):
             screen_right=sr,
             screen_bottom=sb,
         )
-        self.assertEqual(clamped_x, 1920 - 384)
-        self.assertEqual(clamped_y, 0)
+        self.assertEqual(clamped_x, 0)
+        self.assertEqual(clamped_y, 1040 - 340)
+
+    def test_pull_tension_and_hidden_filter_indicator(self) -> None:
+        sl, st, sr, sb = 0, 0, 1920, 1040
+        self.assertEqual(compute_pull_tension(None, 500, 500, sl, st, sr, sb), 0.0)
+        self.assertEqual(compute_pull_tension("right", 1920, 400, sl, st, sr, sb, 60), 0.0)
+        self.assertAlmostEqual(compute_pull_tension("right", 1890, 400, sl, st, sr, sb, 60), 0.5, places=2)
+        self.assertEqual(compute_pull_tension("right", 1800, 400, sl, st, sr, sb, 60), 1.0)
+        self.assertAlmostEqual(compute_pull_tension("left", 30, 400, sl, st, sr, sb, 60), 0.5, places=2)
+        self.assertAlmostEqual(compute_pull_tension("top", 500, 30, sl, st, sr, sb, 60), 0.5, places=2)
+
+        self.assertFalse(has_hidden_event_filters({"carb": True, "insulin": True}))
+        self.assertTrue(has_hidden_event_filters({"carb": True, "insulin": False}))
 
 
 if __name__ == "__main__":

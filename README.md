@@ -10,13 +10,34 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v0.2.2%20Analytics%20%26%20UX-FDBA12?style=for-the-badge&labelColor=0B172A" alt="Version v0.2.2 Analytics, Backfill & Smooth Morph" />
+  <img src="https://img.shields.io/badge/version-v0.3.0%20Widget2-FDBA12?style=for-the-badge&labelColor=0B172A" alt="Version v0.3.0 Widget2" />
   <img src="https://img.shields.io/badge/license-GPL--3.0-38BDF8?style=for-the-badge&labelColor=0B172A" alt="License GPL-3.0" />
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-FDBA12?style=for-the-badge&labelColor=0B172A" alt="Platform Windows and Linux" />
   <img src="https://img.shields.io/badge/encryption-AES--256--GCM-30D158?style=for-the-badge&labelColor=0B172A" alt="Encryption AES-256-GCM" />
 </p>
 
 > **Notice:** Wilsung AI is an independent, unofficial open-source project and is **not affiliated with or endorsed by Dexcom, Inc.** It is **not a medical device** — never make insulin dosing or treatment decisions based solely on this software. See [THIRDPARTY.md](THIRDPARTY.md) for full trademark and medical notices.
+
+---
+
+## What's New in `v0.3.0` — *Widget2*
+
+- **Top-Right In-Place Morph Transition:** Switching between Full and Compact (Number-Only) modes now shrinks and expands smoothly in-place anchored to the **top-right corner** with zero sliding from off-screen or edge jumps.
+- **Tight, Smooth Clip-Free Drop Shadow:** Tuned the cached HiDPI Gaussian blur radius (`9 px` floating / `7.5 px` docked) and soft offset so the drop shadow fades cleanly to zero well inside the window margin with zero edge cutoff.
+- **Collapsible Multi-Period Average Glucose Drawer (`Σ`) & Mini TIR Bars:** Wrapped the `3d · 1w · 1m · 3m · 1y` average glucose panel inside a smooth collapsible drawer toggled via the new **`Σ`** toolbar button (or right-click menu). Each period pill includes a **2 px bottom indicator bar** displaying Time-in-Range (`TIR%`) once unlocked or data-collection progress while gathering.
+- **Minimal Hover-Reveal Compact Capsule:** Floating Number-Only mode now stays an ultra-clean pill at rest and smoothly reveals its mini expand (`⊞`) and minimize (`—`) buttons only while hovering.
+- **Tactile Notch Pull-to-Undock Feedback:** Dragging a docked notch inward toward the center builds a progressive gold border glow and subtle elastic pull right up to the breakaway threshold before popping free.
+- **Readability & Unified Control Polish:** Upgraded chart reference axis labels (`70` / `180`) to crisp `8 pt` higher-contrast typography, boosted footer metadata legibility, added a gold active-filter indicator dot on the `◈` filter icon whenever any event layer is hidden, and standardized `EventInputPanel` & `SettingsDialog` segmented buttons onto exclusive `QButtonGroup` (`:checked`) controls.
+
+---
+
+## Smart Edge-Docked Notch & Auto-Dodge
+
+Drag Compact (Number-Only) Mode to the **top**, **left**, or **right** screen edge to dock it seamlessly as a curved hardware-style notch. Side notches rotate only the glucose reading by 90° while keeping trend arrows upright, radiate pulse waves strictly **inward**, dodge to the opposite edge on hover, and show elastic gold tension as you pull them back out:
+
+<p align="center">
+  <img src="assets/guides/smart_notch_demo.gif" alt="Wilsung AI Smart Notch — Drag to Edge, Inward Pulse Waves, and Hover Auto-Dodge" width="76%" />
+</p>
 
 ---
 
@@ -90,20 +111,20 @@ Pre-built **Windows** and **Linux** installers are built automatically by **GitH
 
 ### Windows
 Download from [**GitHub Releases**](../../releases):
-- **`WilsungAI-v0.2.2-Windows-Installer.exe`** — Custom Wilsung AI GUI Installer & Uninstaller (`%LOCALAPPDATA%\WilsungAI`, no admin rights needed).
-- **`WilsungAI-v0.2.2-Windows-Setup.exe`** — Native Windows Inno Setup wizard.
-- **`WilsungAI-v0.2.2-Windows-Portable.zip`** — Standalone portable `.exe` bundle.
+- **`WilsungAI-v0.3.0-Windows-Installer.exe`** — Custom Wilsung AI GUI Installer & Uninstaller (`%LOCALAPPDATA%\WilsungAI`, no admin rights needed).
+- **`WilsungAI-v0.3.0-Windows-Setup.exe`** — Native Windows Inno Setup wizard.
+- **`WilsungAI-v0.3.0-Windows-Portable.zip`** — Standalone portable `.exe` bundle.
 
 ### Linux (Ubuntu / Debian & x86_64)
 - **Debian / Ubuntu (`.deb`):**
   ```bash
-  sudo apt install ./WilsungAI-v0.2.2-Linux-amd64.deb
+  sudo apt install ./WilsungAI-v0.3.0-Linux-amd64.deb
   wilsung-ai
   ```
 - **Universal Linux (`.tar.gz`):**
   ```bash
-  tar -xzf WilsungAI-v0.2.2-Linux-x86_64.tar.gz
-  cd wilsung-ai-v0.2.2-linux-x86_64
+  tar -xzf WilsungAI-v0.3.0-Linux-x86_64.tar.gz
+  cd wilsung-ai-v0.3.0-linux-x86_64
   ./install-linux.sh
   ```
 

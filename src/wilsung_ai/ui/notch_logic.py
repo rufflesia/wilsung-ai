@@ -1,4 +1,4 @@
-from typing import Optional, Tuple
+from typing import Dict, Optional, Tuple
 
 
 DOCK_SNAP_THRESHOLD = 18
@@ -79,6 +79,33 @@ def compute_docked_position(
     if edge == "right":
         return max(screen_left, max_x), clamp_int(desired_y, screen_top, max_y)
     return clamp_int(desired_x, screen_left, max_x), clamp_int(desired_y, screen_top, max_y)
+
+
+def compute_pull_tension(
+    edge: Optional[str],
+    cursor_x: int,
+    cursor_y: int,
+    screen_left: int,
+    screen_top: int,
+    screen_right: int,
+    screen_bottom: int,
+    threshold: int = DOCK_BREAKAWAY_THRESHOLD,
+) -> float:
+    if edge is None or threshold <= 0:
+        return 0.0
+    inward = 0
+    if edge == "top":
+        inward = int(cursor_y) - int(screen_top)
+    elif edge == "left":
+        inward = int(cursor_x) - int(screen_left)
+    elif edge == "right":
+        inward = int(screen_right) - int(cursor_x)
+    if inward <= 0:
+        return 0.0
+    ratio = float(inward) / float(threshold)
+    if ratio > 1.0:
+        return 1.0
+    return round(ratio, 3)
 
 
 def should_undock_from_edge(
@@ -208,6 +235,13 @@ def format_taskbar_title(
     return f"{value} {unit_text}"
 
 
+def has_hidden_event_filters(filters: Dict[str, bool]) -> bool:
+    for val in filters.values():
+        if not bool(val):
+            return True
+    return False
+
+
 class SmartGhostGuard:
     def __init__(
         self,
@@ -283,10 +317,10 @@ class SmartGhostGuard:
         return True
 
 
-def compute_bottom_left_anchored_pos(
+def compute_top_right_anchored_pos(
     old_x: int,
     old_y: int,
-    old_h: int,
+    old_w: int,
     new_w: int,
     new_h: int,
     screen_left: int,
@@ -294,8 +328,8 @@ def compute_bottom_left_anchored_pos(
     screen_right: int,
     screen_bottom: int,
 ) -> Tuple[int, int]:
-    desired_x = int(old_x)
-    desired_y = int(old_y) + int(old_h) - int(new_h)
+    desired_x = int(old_x) + int(old_w) - int(new_w)
+    desired_y = int(old_y)
     clamped_x = clamp_int(desired_x, screen_left, screen_right - new_w)
     clamped_y = clamp_int(desired_y, screen_top, screen_bottom - new_h)
     return clamped_x, clamped_y

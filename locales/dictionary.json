@@ -200,7 +200,8 @@
     "avg_tip_ready": "{period} Ortalama: {avg} mg/dL · Hedef Aralık: %{tir} · {n} ölçüm",
     "avg_tip_ready_gmi": "{period} Ortalama: {avg} mg/dL · GMI: %{gmi} · Hedef Aralık: %{tir} · {n} ölçüm",
     "avg_tip_pending": "{period}: Veri toplanıyor (%{pct} · {have} / {need} gün)",
-    "menu_show_averages": "Ortalama Glikoz Şeridi (3g–1y)"
+    "menu_show_averages": "Ortalama Glikoz Şeridi (3g–1y)",
+    "tip_averages": "Ortalama Glikoz (3g–1y)"
   },
   "en": {
     "lang_name": "English",
@@ -403,7 +404,8 @@
     "avg_tip_ready": "{period} Avg: {avg} mg/dL · In Range: {tir}% · {n} readings",
     "avg_tip_ready_gmi": "{period} Avg: {avg} mg/dL · GMI: {gmi}% · In Range: {tir}% · {n} readings",
     "avg_tip_pending": "{period}: Gathering data ({pct}% · {have} / {need} days)",
-    "menu_show_averages": "Average Glucose Bar (3d–1y)"
+    "menu_show_averages": "Average Glucose Bar (3d–1y)",
+    "tip_averages": "Average Glucose (3d–1y)"
   },
   "de": {
     "lang_name": "Deutsch",
@@ -606,7 +608,8 @@
     "avg_tip_ready": "{period} Ø: {avg} mg/dL · Zielbereich: {tir}% · {n} Werte",
     "avg_tip_ready_gmi": "{period} Ø: {avg} mg/dL · GMI: {gmi}% · Zielbereich: {tir}% · {n} Werte",
     "avg_tip_pending": "{period}: Daten werden gesammelt ({pct}% · {have} / {need} Tage)",
-    "menu_show_averages": "Durchschnittsleiste (3T–1J)"
+    "menu_show_averages": "Durchschnittsleiste (3T–1J)",
+    "tip_averages": "Durchschnitts-Glukose (3T–1J)"
   },
   "es": {
     "lang_name": "Español",
@@ -809,7 +812,8 @@
     "avg_tip_ready": "{period} Prom.: {avg} mg/dL · En rango: {tir}% · {n} lecturas",
     "avg_tip_ready_gmi": "{period} Prom.: {avg} mg/dL · GMI: {gmi}% · En rango: {tir}% · {n} lecturas",
     "avg_tip_pending": "{period}: Recopilando datos ({pct}% · {have} / {need} días)",
-    "menu_show_averages": "Barra de promedios (3d–1a)"
+    "menu_show_averages": "Barra de promedios (3d–1a)",
+    "tip_averages": "Glucosa promedio (3d–1a)"
   },
   "fr": {
     "lang_name": "Français",
@@ -1012,6 +1016,7 @@
     "avg_tip_ready": "{period} Moy. : {avg} mg/dL · Dans la cible : {tir}% · {n} mesures",
     "avg_tip_ready_gmi": "{period} Moy. : {avg} mg/dL · GMI : {gmi}% · Cible : {tir}% · {n} mesures",
     "avg_tip_pending": "{period} : Collecte en cours ({pct}% · {have} / {need} jours)",
-    "menu_show_averages": "Barre de moyennes (3j–1a)"
+    "menu_show_averages": "Barre de moyennes (3j–1a)",
+    "tip_averages": "Glycémie moyenne (3j–1a)"
   }
 }

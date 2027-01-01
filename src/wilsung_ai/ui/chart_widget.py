@@ -409,7 +409,7 @@ class GlucoseChartWidget(QWidget):
         return pix
 
     def _render_static_layer(self, painter: QPainter, rect: QRectF) -> None:
-        pad_l = 30.0
+        pad_l = 32.0
         pad_r = 12.0
         pad_t = 14.0
         pad_b = 20.0
@@ -455,14 +455,14 @@ class GlucoseChartWidget(QWidget):
         painter.fillRect(high_band, QColor(255, 69, 58, 10))
 
         dash_pen = QPen(QColor(176, 192, 214, 46), 1, Qt.PenStyle.DashLine)
-        label_font = QFont("DM Sans", 7)
+        label_font = QFont("DM Sans", 8)
         painter.setFont(label_font)
 
         for ref_val in (180, 70):
             y_pos = map_y(ref_val)
             painter.setPen(dash_pen)
             painter.drawLine(QPointF(plot.left(), y_pos), QPointF(plot.right(), y_pos))
-            painter.setPen(QColor(176, 192, 214, 130))
+            painter.setPen(QColor(190, 208, 230, 168))
             painter.drawText(
                 QRectF(2, y_pos - 7, pad_l - 6, 14),
                 Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
@@ -668,7 +668,7 @@ class GlucoseChartWidget(QWidget):
             self._event_markers.append((ep_pt, ev))
             self._draw_event_shape(painter, ep_pt, ev, False)
 
-        painter.setPen(QColor(176, 192, 214, 115))
+        painter.setPen(QColor(186, 204, 226, 152))
         painter.setFont(label_font)
         start_label = datetime.fromtimestamp(start_ts).strftime("%H:%M")
         mid_label = datetime.fromtimestamp(start_ts + span_x / 2.0).strftime("%H:%M")

@@ -4,6 +4,7 @@ from typing import Any, Dict, List, Optional
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
+    QButtonGroup,
     QComboBox,
     QDoubleSpinBox,
     QFrame,
@@ -126,7 +127,7 @@ class EventInputPanel(QFrame):
                 background-color: rgba(253, 186, 18, 28);
                 color: #F8FAFC;
             }
-            QPushButton.catBtn[active="true"] {
+            QPushButton.catBtn:checked {
                 background-color: #FDBA12;
                 color: #0B172A;
                 border: 1px solid #FDBA12;
@@ -153,7 +154,7 @@ class EventInputPanel(QFrame):
                 font-size: 10px;
                 font-weight: 600;
             }
-            QPushButton.timeBtn[active="true"] {
+            QPushButton.timeBtn:checked {
                 background-color: #FDBA12;
                 color: #0B172A;
                 border: 1px solid #FDBA12;
@@ -214,12 +215,18 @@ class EventInputPanel(QFrame):
 
         cat_row = QHBoxLayout()
         cat_row.setSpacing(4)
+        self._cat_group = QButtonGroup(self)
+        self._cat_group.setExclusive(True)
         for cat in ("carb", "insulin", "exercise", "health", "bgm"):
             btn = QPushButton()
             btn.setProperty("class", "catBtn")
+            btn.setCheckable(True)
+            btn.setAutoDefault(False)
+            btn.setDefault(False)
             btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.clicked.connect(lambda checked=False, c=cat: self._select_category(c))
+            self._cat_group.addButton(btn)
             self._cat_buttons[cat] = btn
             cat_row.addWidget(btn)
         root.addLayout(cat_row)
@@ -261,12 +268,18 @@ class EventInputPanel(QFrame):
 
         time_row = QHBoxLayout()
         time_row.setSpacing(4)
+        self._time_group = QButtonGroup(self)
+        self._time_group.setExclusive(True)
         for mode in ("now", "past", "plan"):
             tbtn = QPushButton()
             tbtn.setProperty("class", "timeBtn")
+            tbtn.setCheckable(True)
+            tbtn.setAutoDefault(False)
+            tbtn.setDefault(False)
             tbtn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             tbtn.setCursor(Qt.CursorShape.PointingHandCursor)
             tbtn.clicked.connect(lambda checked=False, m=mode: self._select_time_mode(m))
+            self._time_group.addButton(tbtn)
             self._time_buttons[mode] = tbtn
             time_row.addWidget(tbtn)
         root.addLayout(time_row)
@@ -311,10 +324,8 @@ class EventInputPanel(QFrame):
 
     def _select_category(self, cat: str) -> None:
         self._category = cat
-        for key, btn in self._cat_buttons.items():
-            btn.setProperty("active", key == cat)
-            btn.style().unpolish(btn)
-            btn.style().polish(btn)
+        if cat in self._cat_buttons and not self._cat_buttons[cat].isChecked():
+            self._cat_buttons[cat].setChecked(True)
 
         spec = CATEGORY_SPECS[cat]
         self.amount_spin.setRange(float(spec["min"]), float(spec["max"]))
@@ -355,10 +366,8 @@ class EventInputPanel(QFrame):
             mode = "now"
 
         self._time_mode = mode
-        for key, btn in self._time_buttons.items():
-            btn.setProperty("active", key == mode)
-            btn.style().unpolish(btn)
-            btn.style().polish(btn)
+        if mode in self._time_buttons and not self._time_buttons[mode].isChecked():
+            self._time_buttons[mode].setChecked(True)
 
         if mode == "now":
             self.offset_widget.hide()

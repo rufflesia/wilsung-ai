@@ -97,13 +97,15 @@ from wilsung_ai.ui.notch_logic import (
     NOTCH_FLARE_PX,
     SmartGhostGuard,
     clamp_int,
-    compute_bottom_left_anchored_pos,
     compute_directional_wave_rect,
     compute_docked_position,
     compute_notch_dodge_target,
     compute_notch_flare,
+    compute_pull_tension,
+    compute_top_right_anchored_pos,
     detect_snap_edge,
     format_taskbar_title,
+    has_hidden_event_filters,
     should_undock_from_edge,
 )
 from wilsung_ai.ui.settings_dialog import SettingsDialog
@@ -350,15 +352,15 @@ def render_smooth_shadow_pixmap(
     raw.fill(Qt.GlobalColor.transparent)
 
     dx = 0.0
-    dy = 4.0
-    blur_r = 16.0
-    alpha = 155
+    dy = 2.0
+    blur_r = 9.0
+    alpha = 132
     if dock_edge == "top":
-        dx, dy, blur_r, alpha = 0.0, 2.5, 13.0, 140
+        dx, dy, blur_r, alpha = 0.0, 1.6, 7.5, 115
     elif dock_edge == "left":
-        dx, dy, blur_r, alpha = 2.5, 0.0, 13.0, 140
+        dx, dy, blur_r, alpha = 1.6, 0.0, 7.5, 115
     elif dock_edge == "right":
-        dx, dy, blur_r, alpha = -2.5, 0.0, 13.0, 140
+        dx, dy, blur_r, alpha = -1.6, 0.0, 7.5, 115
 
     sp = QPainter(raw)
     sp.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -372,7 +374,7 @@ def render_smooth_shadow_pixmap(
     item = QGraphicsPixmapItem(raw)
     blur = QGraphicsBlurEffect()
     blur.setBlurRadius(blur_r * dpr)
-    blur.setBlurHints(QGraphicsBlurEffect.BlurHint.PerformanceHint)
+    blur.setBlurHints(QGraphicsBlurEffect.BlurHint.QualityHint)
     item.setGraphicsEffect(blur)
     scene.addItem(item)
 
@@ -406,6 +408,84 @@ def render_smooth_shadow_pixmap(
 class ServiceBridge(QObject):
     updated = pyqtSignal(dict)
     errored = pyqtSignal(str)
+
+
+class FilterToolButton(QPushButton):
+    def __init__(self, text: str, parent: Optional[QWidget] = None):
+        super().__init__(text, parent)
+        self._has_hidden_filters: bool = False
+
+    def set_has_hidden_filters(self, active: bool) -> None:
+        flag = bool(active)
+        if flag != self._has_hidden_filters:
+            self._has_hidden_filters = flag
+            self.update()
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        if not self._has_hidden_filters:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        is_checked = bool(self.property("active"))
+        dot_color = QColor("#FDBA12")
+        ring_color = QColor("#0B172A")
+        if is_checked:
+            dot_color = QColor("#0B172A")
+            ring_color = QColor("#FDBA12")
+        cx = float(self.width()) - 4.5
+        cy = 4.5
+        painter.setPen(QPen(ring_color, 1.2))
+        painter.setBrush(dot_color)
+        painter.drawEllipse(QPointF(cx, cy), 2.6, 2.6)
+
+
+class AvgPillWidget(QFrame):
+    def __init__(self, period_key: str, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setProperty("class", "avgPill")
+        self._bar_ratio: float = 0.0
+        self._bar_color: QColor = QColor("#475569")
+
+        p_lay = QVBoxLayout(self)
+        p_lay.setContentsMargins(3, 3, 3, 6)
+        p_lay.setSpacing(1)
+
+        self.lbl_period = QLabel(period_key)
+        self.lbl_period.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_period.setStyleSheet("color: #94A8C4; font-size: 8px; font-weight: 600;")
+        p_lay.addWidget(self.lbl_period)
+
+        self.lbl_value = QLabel("—")
+        self.lbl_value.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_value.setFont(QFont("DM Sans", 10, QFont.Weight.Bold))
+        self.lbl_value.setStyleSheet("color: #526580;")
+        p_lay.addWidget(self.lbl_value)
+
+    def set_bar(self, ratio: float, color: QColor) -> None:
+        clamped = max(0.0, min(1.0, float(ratio)))
+        if abs(clamped - self._bar_ratio) > 0.005 or color != self._bar_color:
+            self._bar_ratio = clamped
+            self._bar_color = QColor(color)
+            self.update()
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pad_x = 5.0
+        bar_h = 2.0
+        bar_y = float(self.height()) - bar_h - 2.5
+        bar_w = max(2.0, float(self.width()) - 2.0 * pad_x)
+        track_rect = QRectF(pad_x, bar_y, bar_w, bar_h)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(255, 255, 255, 20))
+        painter.drawRoundedRect(track_rect, 1.0, 1.0)
+        if self._bar_ratio > 0.01:
+            fill_w = max(2.0, bar_w * self._bar_ratio)
+            fill_rect = QRectF(pad_x, bar_y, fill_w, bar_h)
+            painter.setBrush(self._bar_color)
+            painter.drawRoundedRect(fill_rect, 1.0, 1.0)
 
 
 class VerticalNotchWidget(QWidget):
@@ -542,6 +622,7 @@ class BrandCardFrame(QFrame):
         self._ambient_color = QColor("#FDBA12")
         self._corner_radius = 22.0
         self._dock_edge: Optional[str] = None
+        self._pull_tension: float = 0.0
 
     def set_ambient_color(self, color: QColor) -> None:
         if color != self._ambient_color:
@@ -556,6 +637,14 @@ class BrandCardFrame(QFrame):
     def set_dock_edge(self, edge: Optional[str]) -> None:
         if edge != self._dock_edge:
             self._dock_edge = edge
+            if edge is None:
+                self._pull_tension = 0.0
+            self.update()
+
+    def set_pull_tension(self, tension: float) -> None:
+        clamped = max(0.0, min(1.0, float(tension)))
+        if abs(clamped - self._pull_tension) > 0.01:
+            self._pull_tension = clamped
             self.update()
 
     @property
@@ -594,7 +683,8 @@ class BrandCardFrame(QFrame):
 
         bloom = QRadialGradient(origin, 125.0)
         c_in = QColor(self._ambient_color)
-        c_in.setAlpha(28)
+        bloom_alpha = int(round(28.0 + self._pull_tension * 34.0))
+        c_in.setAlpha(bloom_alpha)
         c_out = QColor(self._ambient_color)
         c_out.setAlpha(0)
         bloom.setColorAt(0.0, c_in)
@@ -614,11 +704,21 @@ class BrandCardFrame(QFrame):
             painter.setClipRect(QRectF(0.0, 0.0, max(0.0, float(self.width()) - 1.0), float(self.height())))
 
         border_grad = QLinearGradient(0, rect.top(), 0, rect.bottom())
-        top_border = QColor(self._ambient_color)
-        top_border.setAlpha(80)
+        if self._pull_tension > 0.05:
+            top_border = QColor("#FFD23F")
+            bot_border = QColor("#FDBA12")
+            top_border.setAlpha(int(round(90.0 + self._pull_tension * 155.0)))
+            bot_border.setAlpha(int(round(55.0 + self._pull_tension * 155.0)))
+            pen_w = 1.15 + self._pull_tension * 1.1
+        else:
+            top_border = QColor(self._ambient_color)
+            top_border.setAlpha(80)
+            bot_border = QColor(176, 192, 214, 30)
+            pen_w = 1.15
+
         border_grad.setColorAt(0.0, top_border)
-        border_grad.setColorAt(1.0, QColor(176, 192, 214, 30))
-        painter.setPen(QPen(border_grad, 1.15))
+        border_grad.setColorAt(1.0, bot_border)
+        painter.setPen(QPen(border_grad, pen_w))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawPath(clip_path)
         painter.restore()
@@ -639,8 +739,7 @@ class GlucoseWidget(QWidget):
         else:
             self._dock_edge = None
         self._hover_ghost_enabled: bool = bool(self._state.get("hover_ghost_enabled", True))
-        self._show_averages: bool = bool(self._state.get("show_averages", True))
-        self._has_any_average: bool = False
+        self._show_averages: bool = bool(self._state.get("show_averages", False))
         self._range_hours: int = int(self._state.get("range_hours", 3))
         if self._range_hours not in (1, 3, 6, 12, 24):
             self._range_hours = 3
@@ -683,6 +782,8 @@ class GlucoseWidget(QWidget):
         self._morph_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._morph_anim.valueChanged.connect(self._on_morph_tick)
         self._morph_anim.finished.connect(self._on_morph_finished)
+
+        self._compact_controls_revealed: bool = False
 
         self._ghost_guard = SmartGhostGuard()
         self._ghost_active: bool = False
@@ -786,6 +887,50 @@ class GlucoseWidget(QWidget):
             self._hover_dwell_timer.start(delay)
         else:
             self._hover_dwell_timer.stop()
+
+    def _set_compact_controls_revealed(self, revealed: bool, animated: bool = True) -> None:
+        if not self._compact_mode or self._dock_edge is not None:
+            self._compact_controls_anim.stop()
+            self._compact_controls_revealed = False
+            self.compact_controls.setMaximumWidth(0)
+            self.compact_controls.hide()
+            return
+        target_flag = bool(revealed)
+        if target_flag == self._compact_controls_revealed and animated:
+            return
+        self._compact_controls_revealed = target_flag
+        self._compact_controls_anim.stop()
+        target_w = 0
+        if target_flag:
+            target_w = 24
+            self.compact_controls.show()
+        if not animated:
+            self.compact_controls.setMaximumWidth(target_w)
+            if target_w == 0:
+                self.compact_controls.hide()
+            self._invalidate_shadow_cache()
+            self.root_layout.activate()
+            self.outer_layout.activate()
+            self.adjustSize()
+            return
+        self._compact_controls_anim.setDuration(145)
+        self._compact_controls_anim.setStartValue(self.compact_controls.maximumWidth())
+        self._compact_controls_anim.setEndValue(target_w)
+        self._compact_controls_anim.start()
+
+    def _on_compact_controls_anim_tick(self, _val: Any) -> None:
+        self._invalidate_shadow_cache()
+        self.root_layout.activate()
+        self.outer_layout.activate()
+        self.adjustSize()
+
+    def _on_compact_controls_anim_done(self) -> None:
+        if not self._compact_controls_revealed:
+            self.compact_controls.hide()
+        self._invalidate_shadow_cache()
+        self.root_layout.activate()
+        self.outer_layout.activate()
+        self.adjustSize()
 
     def _current_screen(self, ref_point: Optional[QPoint] = None):
         if ref_point is not None:
@@ -1104,8 +1249,9 @@ class GlucoseWidget(QWidget):
         self.hero_row.addStretch()
 
         self.compact_controls = QWidget()
+        self.compact_controls.setMaximumWidth(0)
         c_col = QVBoxLayout(self.compact_controls)
-        c_col.setContentsMargins(4, 0, 0, 0)
+        c_col.setContentsMargins(6, 0, 0, 0)
         c_col.setSpacing(4)
 
         self.expand_btn = QPushButton("⊞")
@@ -1122,6 +1268,11 @@ class GlucoseWidget(QWidget):
         self.compact_min_btn.clicked.connect(self._minimize_to_taskbar)
         c_col.addWidget(self.compact_min_btn)
 
+        self._compact_controls_anim = QPropertyAnimation(self.compact_controls, b"maximumWidth", self)
+        self._compact_controls_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._compact_controls_anim.valueChanged.connect(self._on_compact_controls_anim_tick)
+        self._compact_controls_anim.finished.connect(self._on_compact_controls_anim_done)
+
         self.hero_row.addWidget(self.compact_controls)
         self.root_layout.addWidget(self.hero_container)
 
@@ -1137,33 +1288,22 @@ class GlucoseWidget(QWidget):
         avg_outer.setSpacing(4)
 
         self.avg_header_lbl = QLabel()
-        self.avg_header_lbl.setStyleSheet("color: #7D91AD; font-size: 8px; font-weight: 700; letter-spacing: 0.6px;")
+        self.avg_header_lbl.setStyleSheet("color: #94A8C4; font-size: 8px; font-weight: 700; letter-spacing: 0.6px;")
         avg_outer.addWidget(self.avg_header_lbl)
 
         avg_row = QHBoxLayout()
         avg_row.setContentsMargins(0, 0, 0, 0)
         avg_row.setSpacing(4)
-        self._avg_pills: Dict[str, Tuple[QFrame, QLabel, QLabel]] = {}
+        self._avg_pills: Dict[str, AvgPillWidget] = {}
         for pkey in AVG_PERIOD_KEYS:
-            pill = QFrame()
-            pill.setProperty("class", "avgPill")
-            p_lay = QVBoxLayout(pill)
-            p_lay.setContentsMargins(3, 3, 3, 3)
-            p_lay.setSpacing(1)
-            lbl_p = QLabel(pkey)
-            lbl_p.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            lbl_p.setStyleSheet("color: #7D91AD; font-size: 8px; font-weight: 600;")
-            lbl_v = QLabel("—")
-            lbl_v.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            lbl_v.setFont(QFont("DM Sans", 10, QFont.Weight.Bold))
-            lbl_v.setStyleSheet("color: #64748B;")
-            p_lay.addWidget(lbl_p)
-            p_lay.addWidget(lbl_v)
-            self._avg_pills[pkey] = (pill, lbl_p, lbl_v)
+            pill = AvgPillWidget(pkey)
+            self._avg_pills[pkey] = pill
             avg_row.addWidget(pill, 1)
         avg_outer.addLayout(avg_row)
-        self.avg_stats_frame.hide()
-        self.root_layout.addWidget(self.avg_stats_frame)
+
+        self.avg_drawer = SmoothDrawer(self.avg_stats_frame, duration_ms=190)
+        self.avg_drawer.height_changed.connect(self._on_drawer_height_changed)
+        self.root_layout.addWidget(self.avg_drawer)
 
         self.filter_bar_widget = QWidget()
         fbar_lay = QVBoxLayout(self.filter_bar_widget)
@@ -1197,7 +1337,7 @@ class GlucoseWidget(QWidget):
             row2.addWidget(btn)
         row2.addStretch()
         self.mode_badge_lbl = QLabel("")
-        self.mode_badge_lbl.setStyleSheet("font-size: 9px; color: #7D91AD;")
+        self.mode_badge_lbl.setStyleSheet("font-size: 9px; color: #94A8C4;")
         row2.addWidget(self.mode_badge_lbl)
         fbar_lay.addLayout(row2)
 
@@ -1218,7 +1358,7 @@ class GlucoseWidget(QWidget):
         footer_col.setSpacing(6)
 
         controls_row = QHBoxLayout()
-        controls_row.setSpacing(6)
+        controls_row.setSpacing(5)
 
         self.range_track = QFrame()
         self.range_track.setObjectName("rangeTrack")
@@ -1246,6 +1386,14 @@ class GlucoseWidget(QWidget):
 
         controls_row.addStretch()
 
+        self.avg_btn = QPushButton("Σ")
+        self.avg_btn.setProperty("class", "toolBtn")
+        self.avg_btn.setProperty("active", self._show_averages)
+        self.avg_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.avg_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.avg_btn.clicked.connect(self._toggle_show_averages)
+        controls_row.addWidget(self.avg_btn)
+
         self.chart_mode_btn = QPushButton("∿")
         self.chart_mode_btn.setProperty("class", "toolBtn")
         self.chart_mode_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -1253,9 +1401,10 @@ class GlucoseWidget(QWidget):
         self.chart_mode_btn.clicked.connect(self._cycle_chart_mode)
         controls_row.addWidget(self.chart_mode_btn)
 
-        self.filter_btn = QPushButton("◈")
+        self.filter_btn = FilterToolButton("◈")
         self.filter_btn.setProperty("class", "toolBtn")
         self.filter_btn.setProperty("active", self._show_filters)
+        self.filter_btn.set_has_hidden_filters(has_hidden_event_filters(self._event_filters))
         self.filter_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.filter_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.filter_btn.clicked.connect(self._toggle_filter_bar)
@@ -1273,11 +1422,11 @@ class GlucoseWidget(QWidget):
         meta_strip = QHBoxLayout()
         meta_strip.setContentsMargins(2, 0, 2, 0)
         self.chart_style_hint = QLabel("")
-        self.chart_style_hint.setStyleSheet("font-size: 8px; color: #7D91AD;")
+        self.chart_style_hint.setStyleSheet("font-size: 9px; color: #94A8C4;")
         meta_strip.addWidget(self.chart_style_hint)
         meta_strip.addStretch()
         self.sync_label = QLabel("")
-        self.sync_label.setStyleSheet("font-size: 8px; color: #7D91AD;")
+        self.sync_label.setStyleSheet("font-size: 9px; color: #94A8C4;")
         meta_strip.addWidget(self.sync_label)
         footer_col.addLayout(meta_strip)
 
@@ -1285,55 +1434,52 @@ class GlucoseWidget(QWidget):
 
     def _update_average_stats_ui(self, averages: List[Dict[str, Any]]) -> None:
         t = self.i18n.t
-        any_ready = False
         stats_map: Dict[str, Dict[str, Any]] = {}
         for item in averages:
             stats_map[str(item.get("key", ""))] = item
-            if item.get("sufficient"):
-                any_ready = True
 
-        self._has_any_average = any_ready
         for pkey in AVG_PERIOD_KEYS:
-            pill, lbl_p, lbl_v = self._avg_pills[pkey]
-            lbl_p.setText(t(f"avg_p_{pkey}"))
+            pill = self._avg_pills[pkey]
+            pill.lbl_period.setText(t(f"avg_p_{pkey}"))
             item = stats_map.get(pkey)
             period_name = t(f"avg_name_{pkey}")
             if item is not None and item.get("sufficient") and item.get("avg_int") is not None:
                 avg_int = int(item["avg_int"])
                 avg_mgdl = float(item["avg_mgdl"])
-                tir = item.get("tir_pct", 0.0)
+                tir = float(item.get("tir_pct", 0.0))
                 cnt = int(item.get("count", 0))
                 gmi = item.get("gmi_pct")
-                col = get_glucose_color(avg_int, stale=False).name()
-                lbl_v.setText(str(avg_int))
-                lbl_v.setStyleSheet(f"color: {col}; font-weight: 700;")
+                val_color = get_glucose_color(avg_int, stale=False)
+                pill.lbl_value.setText(str(avg_int))
+                pill.lbl_value.setStyleSheet(f"color: {val_color.name()}; font-weight: 700;")
+                bar_col = QColor("#FDBA12")
+                if tir < 50.0:
+                    bar_col = QColor("#FF453A")
+                elif tir < 70.0:
+                    bar_col = QColor("#FF9F0A")
+                pill.set_bar(tir / 100.0, bar_col)
                 if gmi is not None:
                     tip = t("avg_tip_ready_gmi", period=period_name, avg=avg_mgdl, gmi=gmi, tir=tir, n=cnt)
                 else:
                     tip = t("avg_tip_ready", period=period_name, avg=avg_mgdl, tir=tir, n=cnt)
                 pill.setToolTip(tip)
             else:
-                lbl_v.setText("—")
-                lbl_v.setStyleSheet("color: #526580;")
+                pill.lbl_value.setText("—")
+                pill.lbl_value.setStyleSheet("color: #526580;")
                 if item is not None:
+                    pct = int(item.get("progress_pct", 0))
+                    pill.set_bar(float(pct) / 100.0, QColor("#64748B"))
                     tip = t(
                         "avg_tip_pending",
                         period=period_name,
-                        pct=int(item.get("progress_pct", 0)),
+                        pct=pct,
                         have=item.get("have_days", 0.0),
                         need=item.get("min_span_days", 1.5),
                     )
                     pill.setToolTip(tip)
                 else:
+                    pill.set_bar(0.0, QColor("#475569"))
                     pill.setToolTip(period_name)
-
-        should_show = (not self._compact_mode) and self._show_averages and self._has_any_average
-        if self.avg_stats_frame.isVisible() != should_show:
-            self.avg_stats_frame.setVisible(should_show)
-            self._invalidate_shadow_cache()
-            self.root_layout.activate()
-            self.outer_layout.activate()
-            self.adjustSize()
 
     def _invalidate_shadow_cache(self) -> None:
         self._shadow_cache = None
@@ -1416,12 +1562,12 @@ class GlucoseWidget(QWidget):
         a_out = max(0.0, 1.0 - t * 1.45)
         if a_out > 0.01 and not start_pix.isNull():
             painter.setOpacity(a_out)
-            painter.drawPixmap(QPointF(cur_rect.left(), cur_rect.bottom() - sr.height()), start_pix)
+            painter.drawPixmap(QPointF(cur_rect.right() - sr.width(), cur_rect.top()), start_pix)
 
         a_in = max(0.0, min(1.0, (t - 0.25) / 0.75))
         if a_in > 0.01 and not end_pix.isNull():
             painter.setOpacity(a_in)
-            painter.drawPixmap(QPointF(cur_rect.left(), cur_rect.bottom() - er.height()), end_pix)
+            painter.drawPixmap(QPointF(cur_rect.right() - er.width(), cur_rect.top()), end_pix)
 
         painter.restore()
 
@@ -1559,11 +1705,12 @@ class GlucoseWidget(QWidget):
             self._dock_edge = None
 
         self.card.set_dock_edge(self._dock_edge)
+        self.card.set_pull_tension(0.0)
 
         if self._compact_mode:
             self.header_widget.hide()
             self.chart.hide()
-            self.avg_stats_frame.hide()
+            self.avg_drawer.set_expanded(False, animated=False)
             self.filter_drawer.set_expanded(False, animated=False)
             self.input_drawer.set_expanded(False, animated=False)
             self.footer_widget.hide()
@@ -1576,6 +1723,7 @@ class GlucoseWidget(QWidget):
             if self._dock_edge in ("left", "right"):
                 self.hero_container.hide()
                 self.vertical_notch.show()
+                self._set_compact_controls_revealed(False, animated=False)
                 self.card.set_corner_radius(15.0)
                 if self._dock_edge == "left":
                     self.outer_layout.setContentsMargins(0, 16, 16, 16)
@@ -1588,7 +1736,7 @@ class GlucoseWidget(QWidget):
                 self.vertical_notch.hide()
                 self.hero_container.show()
                 self.compact_dot.show()
-                self.compact_controls.hide()
+                self._set_compact_controls_revealed(False, animated=False)
                 self.card.set_corner_radius(15.0)
                 self.outer_layout.setContentsMargins(16, 0, 16, 16)
                 self.root_layout.setContentsMargins(24, 5, 24, 7)
@@ -1599,17 +1747,20 @@ class GlucoseWidget(QWidget):
                 self.vertical_notch.hide()
                 self.hero_container.show()
                 self.compact_dot.show()
-                self.compact_controls.show()
+                self._compact_controls_anim.stop()
+                self._compact_controls_revealed = False
+                self.compact_controls.setMaximumWidth(0)
+                self.compact_controls.hide()
                 self.card.set_corner_radius(18.0)
                 self.outer_layout.setContentsMargins(15, 15, 15, 15)
-                pad_x = 12
+                pad_x = 13
                 pad_y = 8
                 spacing = 8
                 if self._compact_font_size <= 18:
-                    pad_x = 10
+                    pad_x = 11
                     pad_y = 6
                     spacing = 6
-                self.root_layout.setContentsMargins(pad_x, pad_y, 8, pad_y)
+                self.root_layout.setContentsMargins(pad_x, pad_y, pad_x, pad_y)
                 self.root_layout.setSpacing(0)
                 self.hero_row.setSpacing(spacing)
                 self.meta_layout.setContentsMargins(0, 0, 0, 0)
@@ -1618,13 +1769,16 @@ class GlucoseWidget(QWidget):
             self.hero_container.show()
             self.header_widget.show()
             self.chart.show()
-            self.avg_stats_frame.setVisible(self._show_averages and self._has_any_average)
+            self.avg_drawer.set_expanded(self._show_averages, animated=False)
             self.filter_drawer.set_expanded(self._show_filters, animated=False)
             self.input_drawer.set_expanded(self._show_input_drawer, animated=False)
             self.footer_widget.show()
             self.sub_label.show()
 
             self.compact_dot.hide()
+            self._compact_controls_anim.stop()
+            self._compact_controls_revealed = False
+            self.compact_controls.setMaximumWidth(0)
             self.compact_controls.hide()
 
             self.outer_layout.setContentsMargins(18, 18, 18, 18)
@@ -1971,6 +2125,7 @@ class GlucoseWidget(QWidget):
     def retranslate_ui(self) -> None:
         t = self.i18n.t
         self.add_event_btn.setToolTip(t("tip_add_event"))
+        self.avg_btn.setToolTip(t("tip_averages"))
         self.filter_btn.setToolTip(t("tip_filters"))
         self.chart_mode_btn.setToolTip(t("tip_chart_mode"))
         self.compact_btn.setToolTip(t("tip_compact"))
@@ -2262,6 +2417,7 @@ class GlucoseWidget(QWidget):
         btn.setProperty("active", self._event_filters[key])
         btn.style().unpolish(btn)
         btn.style().polish(btn)
+        self.filter_btn.set_has_hidden_filters(has_hidden_event_filters(self._event_filters))
         self.chart.set_filters(self._event_filters)
         self._save_state()
 
@@ -2347,13 +2503,15 @@ class GlucoseWidget(QWidget):
         self.service.request_gap_backfill()
 
     def _toggle_show_averages(self) -> None:
+        self._ghost_guard.record_interaction(time.monotonic())
         self._show_averages = not self._show_averages
-        should_show = (not self._compact_mode) and self._show_averages and self._has_any_average
-        self.avg_stats_frame.setVisible(should_show)
-        self._invalidate_shadow_cache()
-        self.root_layout.activate()
-        self.outer_layout.activate()
-        self.adjustSize()
+        self.avg_btn.setProperty("active", self._show_averages)
+        self.avg_btn.style().unpolish(self.avg_btn)
+        self.avg_btn.style().polish(self.avg_btn)
+        if not self._compact_mode:
+            if self._show_averages:
+                self._update_average_stats_ui(self.service.storage.get_average_glucose_stats())
+            self.avg_drawer.set_expanded(self._show_averages, animated=True)
         self._refresh_tray_menu()
         self._save_state()
 
@@ -2416,6 +2574,9 @@ class GlucoseWidget(QWidget):
             return
         self._transition_busy = True
 
+        if self._compact_mode and self._dock_edge is None:
+            self._set_compact_controls_revealed(False, animated=False)
+
         start_win_rect = QRect(self.geometry())
         start_card_global = QRect(self.mapToGlobal(self.card.pos()), self.card.size())
         start_pix = self.card.grab()
@@ -2434,10 +2595,10 @@ class GlucoseWidget(QWidget):
         new_h = self.height()
         if screen is not None:
             geo = screen.availableGeometry()
-            tx, ty = compute_bottom_left_anchored_pos(
+            tx, ty = compute_top_right_anchored_pos(
                 start_win_rect.x(),
                 start_win_rect.y(),
-                start_win_rect.height(),
+                start_win_rect.width(),
                 new_w,
                 new_h,
                 geo.left(),
@@ -2446,8 +2607,8 @@ class GlucoseWidget(QWidget):
                 geo.top() + geo.height(),
             )
         else:
-            tx = start_win_rect.x()
-            ty = start_win_rect.y() + start_win_rect.height() - new_h
+            tx = start_win_rect.x() + start_win_rect.width() - new_w
+            ty = start_win_rect.y()
 
         end_win_rect = QRect(tx, ty, new_w, new_h)
         end_card_global = QRect(QPoint(tx, ty) + self.card.pos(), self.card.size())
@@ -2538,6 +2699,7 @@ class GlucoseWidget(QWidget):
                 pass
         self._drag_offset = None
         self._just_undocked_edge = None
+        self.card.set_pull_tension(0.0)
 
     def _cancel_transient_hover_states(self) -> None:
         self._hover_dwell_timer.stop()
@@ -2727,11 +2889,15 @@ class GlucoseWidget(QWidget):
         super().enterEvent(event)
         cur = QCursor.pos()
         self._ghost_guard.reset_hover_anchor(cur.x(), cur.y(), time.monotonic())
+        if self._compact_mode and self._dock_edge is None and not self._dragging and self._morph_state is None:
+            self._set_compact_controls_revealed(True, animated=True)
         self._schedule_hover_timer()
 
     def leaveEvent(self, event) -> None:
         self._hover_dwell_timer.stop()
         self._ghost_guard.clear_hover()
+        if self._compact_mode and self._dock_edge is None and not self._dragging and not self._menu_open:
+            self._set_compact_controls_revealed(False, animated=True)
         super().leaveEvent(event)
 
     def hideEvent(self, event) -> None:
@@ -2822,6 +2988,16 @@ class GlucoseWidget(QWidget):
                 self.setWindowOpacity(max(0.45, self._opacity * 0.72))
                 self._animate_opacity(self._opacity, duration_ms=140)
             else:
+                tension = compute_pull_tension(
+                    self._dock_edge,
+                    global_pt.x(),
+                    global_pt.y(),
+                    s_left,
+                    s_top,
+                    s_right,
+                    s_bottom,
+                )
+                self.card.set_pull_tension(tension)
                 raw_pos = global_pt - self._drag_offset
                 nx, ny = compute_docked_position(
                     self._dock_edge,
@@ -2834,6 +3010,13 @@ class GlucoseWidget(QWidget):
                     raw_pos.x(),
                     raw_pos.y(),
                 )
+                pull_px = int(round(tension * 4.0))
+                if self._dock_edge == "top":
+                    ny += pull_px
+                elif self._dock_edge == "left":
+                    nx += pull_px
+                elif self._dock_edge == "right":
+                    nx -= pull_px
                 self.move(nx, ny)
             event.accept()
             return
@@ -2886,6 +3069,8 @@ class GlucoseWidget(QWidget):
     def mouseReleaseEvent(self, event) -> None:
         if self._dragging or self._drag_offset is not None:
             self._end_drag_if_active()
+            if self._compact_mode and self._dock_edge is not None:
+                self._clamp_window_to_screen(self.x(), self.y())
             self._ghost_guard.record_interaction(time.monotonic())
             if self._pending_menu_refresh:
                 self._pending_menu_refresh = False

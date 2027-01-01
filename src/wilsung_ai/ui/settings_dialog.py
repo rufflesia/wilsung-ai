@@ -7,6 +7,7 @@ from typing import Any, Dict, Optional
 from PyQt6.QtCore import QEasingCurve, QPropertyAnimation, Qt, pyqtSignal
 from PyQt6.QtGui import QFont, QIcon
 from PyQt6.QtWidgets import (
+    QButtonGroup,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -153,7 +154,7 @@ class SettingsDialog(QDialog):
                 font-size: 11px;
                 font-weight: 600;
             }
-            QPushButton.segBtn[active="true"] {
+            QPushButton.segBtn:checked {
                 background-color: #FDBA12;
                 color: #0B172A;
                 border: 1px solid #FDBA12;
@@ -232,14 +233,20 @@ class SettingsDialog(QDialog):
 
         poll_row = QHBoxLayout()
         poll_row.setSpacing(6)
+        self._poll_group = QButtonGroup(self)
+        self._poll_group.setExclusive(True)
         for sec, _ in REFRESH_OPTIONS:
             btn = QPushButton()
             btn.setProperty("class", "segBtn")
+            btn.setCheckable(True)
+            btn.setAutoDefault(False)
+            btn.setDefault(False)
             btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.clicked.connect(lambda checked=False, s=sec: self._select_poll(s))
+            self._poll_group.addButton(btn, sec)
             self._poll_buttons[sec] = btn
             poll_row.addWidget(btn)
+        self._poll_group.idClicked.connect(self._select_poll)
         gen_lay.addLayout(poll_row)
 
         if sys.platform == "win32" or sys.platform.startswith("linux"):
@@ -417,10 +424,8 @@ class SettingsDialog(QDialog):
 
     def _select_poll(self, seconds: int) -> None:
         self._selected_poll = seconds
-        for sec, btn in self._poll_buttons.items():
-            btn.setProperty("active", sec == seconds)
-            btn.style().unpolish(btn)
-            btn.style().polish(btn)
+        if seconds in self._poll_buttons and not self._poll_buttons[seconds].isChecked():
+            self._poll_buttons[seconds].setChecked(True)
 
     def _on_lang_changed(self) -> None:
         code = self.lang_combo.currentData()
