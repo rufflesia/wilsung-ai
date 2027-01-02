@@ -45,27 +45,31 @@ from wirsung_ai.storage import GlucoseStorage
 
 class TestAnalyticsAndBackfill(unittest.TestCase):
     def test_bar_bucketing_keeps_12h_and_24h_clean_and_non_overlapping(self) -> None:
-        now_ep = int(time.time())
-        readings_24h = []
-        for i in range(288):
-            ep = now_ep - (287 - i) * 300
-            readings_24h.append({"epoch": ep, "value": 95 + (i % 65)})
+        for phase_sec in (0, 900, 1560, 1740):
+            now_ep = 1_750_000_200 + phase_sec
+            readings_24h = []
+            for i in range(288):
+                ep = now_ep - (287 - i) * 300
+                readings_24h.append({"epoch": ep, "value": 95 + (i % 65)})
 
-        b_1h = aggregate_bar_buckets(readings_24h[-12:], float(now_ep - 3600), float(now_ep), 1)
-        self.assertEqual(len(b_1h), 12)
-        self.assertEqual(b_1h[0]["count"], 1)
+            b_1h = aggregate_bar_buckets(readings_24h[-12:], float(now_ep - 3600), float(now_ep), 1)
+            self.assertEqual(len(b_1h), 12)
+            self.assertEqual(b_1h[0]["count"], 1)
 
-        b_12h = aggregate_bar_buckets(readings_24h[-144:], float(now_ep - 43200), float(now_ep), 12)
-        self.assertLessEqual(len(b_12h), 26)
-        self.assertGreaterEqual(len(b_12h), 20)
-        self.assertGreater(b_12h[0]["count"], 1)
+            b_12h = aggregate_bar_buckets(readings_24h[-144:], float(now_ep - 43200), float(now_ep), 12)
+            self.assertLessEqual(len(b_12h), 26)
+            self.assertGreaterEqual(len(b_12h), 20)
+            self.assertGreater(b_12h[1]["count"], 1)
+            self.assertEqual(sum(b["count"] for b in b_12h), 144)
 
-        b_24h = aggregate_bar_buckets(readings_24h, float(now_ep - 86400), float(now_ep), 24)
-        self.assertLessEqual(len(b_24h), 26)
-        self.assertGreaterEqual(len(b_24h), 22)
-        for b in b_24h:
-            self.assertLessEqual(b["min_value"], b["avg_value"])
-            self.assertGreaterEqual(b["max_value"], b["avg_value"])
+            b_24h = aggregate_bar_buckets(readings_24h, float(now_ep - 86400), float(now_ep), 24)
+            self.assertLessEqual(len(b_24h), 26)
+            self.assertGreaterEqual(len(b_24h), 22)
+            self.assertGreater(b_24h[1]["count"], 1)
+            self.assertEqual(sum(b["count"] for b in b_24h), 288)
+            for b in b_24h:
+                self.assertLessEqual(b["min_value"], b["avg_value"])
+                self.assertGreaterEqual(b["max_value"], b["avg_value"])
 
     def test_share_pull_params_recovers_pc_off_and_sleep_gaps(self) -> None:
         now_ep = 1_750_000_000
