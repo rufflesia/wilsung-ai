@@ -1,74 +1,76 @@
 import ast
-import base64
 import io
 import re
-import stat
-import tempfile
 import tokenize
 import unittest
-import zipfile
 from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
-def _extract_safe_zip_func():
-    wiz_path = REPO_ROOT / "src" / "wirsung_ai" / "installer_wizard.py"
-    src = wiz_path.read_text(encoding="utf-8")
-    tree = ast.parse(src, filename=str(wiz_path))
-    wanted = {"MAX_ZIP_FILES", "MAX_ZIP_UNCOMPRESSED_BYTES", "encode_powershell_command", "safe_extract_zip"}
-    selected = []
-    for node in tree.body:
-        if isinstance(node, ast.FunctionDef) and node.name in wanted:
-            selected.append(node)
-        elif isinstance(node, ast.Assign):
-            for tgt in node.targets:
-                if isinstance(tgt, ast.Name) and tgt.id in wanted:
-                    selected.append(node)
-    mod = ast.Module(body=selected, type_ignores=[])
-    ns = {"base64": base64, "stat": stat, "zipfile": zipfile, "Path": Path}
-    exec(compile(mod, str(wiz_path), "exec"), ns)
-    return ns["safe_extract_zip"], ns["encode_powershell_command"]
-
-
 class TestInstallerAndRepoAudit(unittest.TestCase):
-    def test_safe_extract_zip_blocks_zip_slip_and_symlinks(self) -> None:
-        safe_extract_zip, encode_powershell_command = _extract_safe_zip_func()
+    def test_no_av_trigger_patterns_and_setup_packaging_integrity(self) -> None:
+        self.assertFalse((REPO_ROOT / "src" / "wirsung_ai" / "installer_wizard.py").exists())
 
-        encoded = encode_powershell_command("Write-Output 'ok'")
-        decoded = base64.b64decode(encoded).decode("utf-16-le")
-        self.assertEqual(decoded, "Write-Output 'ok'")
+        forbidden_in_src = (
+            "powershell",
+            "wscript.shell",
+            "-encodedcommand",
+            "executionpolicy",
+            "import subprocess",
+        )
+        for pf in sorted((REPO_ROOT / "src").rglob("*.py")):
+            low = pf.read_text(encoding="utf-8").lower()
+            for term in forbidden_in_src:
+                self.assertNotIn(term, low, f"Forbidden AV-trigger pattern '{term}' found in {pf.relative_to(REPO_ROOT)}")
 
-        with tempfile.TemporaryDirectory() as td:
-            tdp = Path(td)
-            evil_zip = tdp / "evil.zip"
-            with zipfile.ZipFile(evil_zip, "w") as zf:
-                zf.writestr("../../escaped.txt", "pwned")
-            with self.assertRaises(ValueError):
-                safe_extract_zip(evil_zip, tdp / "out1")
+        lic_txt = (REPO_ROOT / "LICENSE").read_text(encoding="utf-8")
+        self.assertIn("GNU GENERAL PUBLIC LICENSE", lic_txt)
+        self.assertIn("Version 3, 29 June 2007", lic_txt)
+        self.assertGreater(len(lic_txt), 30000)
 
-            abs_zip = tdp / "abs.zip"
-            with zipfile.ZipFile(abs_zip, "w") as zf:
-                zf.writestr("/etc/passwd", "x")
-            with self.assertRaises(ValueError):
-                safe_extract_zip(abs_zip, tdp / "out2")
+        privacy_txt = (REPO_ROOT / "PRIVACY.md").read_text(encoding="utf-8")
+        self.assertIn("AES-256-GCM", privacy_txt)
+        self.assertIn("disabled by default", privacy_txt)
 
-            sym_zip = tdp / "sym.zip"
-            with zipfile.ZipFile(sym_zip, "w") as zf:
-                zi = zipfile.ZipInfo("link.txt")
-                zi.external_attr = (stat.S_IFLNK | 0o777) << 16
-                zf.writestr(zi, "/etc/passwd")
-            with self.assertRaises(ValueError):
-                safe_extract_zip(sym_zip, tdp / "out3")
+        security_txt = (REPO_ROOT / "SECURITY.md").read_text(encoding="utf-8")
+        self.assertIn("SHA256SUMS.txt", security_txt)
+        self.assertIn("SignPath Foundation", security_txt)
 
-            good_zip = tdp / "good.zip"
-            with zipfile.ZipFile(good_zip, "w") as zf:
-                zf.writestr("WirsungAI.exe", b"MZ")
-                zf.writestr("assets/logo.png", b"PNG")
-            count = safe_extract_zip(good_zip, tdp / "out_ok")
-            self.assertEqual(count, 2)
-            self.assertTrue((tdp / "out_ok" / "WirsungAI.exe").exists())
+        readme_txt = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn(
+            "Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).",
+            readme_txt,
+        )
+        self.assertIn("## Code Signing Policy", readme_txt)
+        self.assertIn("PRIVACY.md", readme_txt)
+
+        ver_file = REPO_ROOT / "packaging" / "windows" / "version_info.txt"
+        self.assertTrue(ver_file.exists())
+        ver_txt = ver_file.read_text(encoding="utf-8")
+        self.assertIn("Wirsung AI", ver_txt)
+        self.assertIn("0.5.2.0", ver_txt)
+
+        iss_file = REPO_ROOT / "packaging" / "windows" / "wirsung_installer.iss"
+        self.assertTrue(iss_file.exists())
+        iss_txt = iss_file.read_text(encoding="utf-8")
+        self.assertIn('MyAppVersion "0.5.2"', iss_txt)
+        self.assertIn("VersionInfoCompany", iss_txt)
+        self.assertIn("LicenseFile=..\\..\\LICENSE", iss_txt)
+        self.assertIn("CloseApplications=yes", iss_txt)
+
+        rel_yml = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+        self.assertIn("--noupx", rel_yml)
+        self.assertIn("--version-file packaging/windows/version_info.txt", rel_yml)
+        self.assertIn("signpath/github-action-submit-signing-request@v2", rel_yml)
+        self.assertIn("SHA256SUMS.txt", rel_yml)
+        self.assertNotIn("Windows-Installer", rel_yml)
+        self.assertNotIn("Windows-Portable", rel_yml)
+        for line in rel_yml.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("if:"):
+                self.assertNotIn("secrets.", stripped)
 
     def test_python_ast_style_and_syntax(self) -> None:
         py_files = sorted((REPO_ROOT / "src").rglob("*.py")) + sorted((REPO_ROOT / "tests").rglob("*.py"))
@@ -104,8 +106,6 @@ class TestInstallerAndRepoAudit(unittest.TestCase):
             for label, pat in secret_patterns.items():
                 match = pat.search(content)
                 self.assertIsNone(match, f"Sensitive pattern [{label}] leaked in {p.relative_to(REPO_ROOT)}")
-
-
 
     def test_brand_assets_and_retina_gifs_quality(self) -> None:
         from PIL import Image

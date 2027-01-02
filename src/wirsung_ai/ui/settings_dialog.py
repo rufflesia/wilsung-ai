@@ -1,11 +1,10 @@
-import subprocess
 import sys
 import threading
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from PyQt6.QtCore import QEasingCurve, QPropertyAnimation, Qt, pyqtSignal
-from PyQt6.QtGui import QFont, QIcon
+from PyQt6.QtCore import QEasingCurve, QPropertyAnimation, Qt, QUrl, pyqtSignal
+from PyQt6.QtGui import QDesktopServices, QFont, QIcon
 from PyQt6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -408,14 +407,9 @@ class SettingsDialog(QDialog):
     def _find_uninstaller_target() -> Optional[Path]:
         if getattr(sys, "frozen", False):
             base = Path(sys.executable).resolve().parent
-            for name in ("unins000.exe", "WirsungAI-Installer.exe"):
-                cand = base / name
-                if cand.exists():
-                    return cand
-            return None
-        wiz = Path(__file__).resolve().parent.parent / "installer_wizard.py"
-        if wiz.exists():
-            return wiz
+            cand = base / "unins000.exe"
+            if cand.exists():
+                return cand
         return None
 
     def _load_values(self) -> None:
@@ -514,18 +508,7 @@ class SettingsDialog(QDialog):
         target = self._find_uninstaller_target()
         if target is None:
             return
-        if target.suffix.lower() == ".exe":
-            if target.name.lower() == "unins000.exe":
-                subprocess.Popen([str(target)], close_fds=True)
-            else:
-                subprocess.Popen([str(target), "--uninstall"], close_fds=True)
-        else:
-            exe = Path(sys.executable)
-            pyw = exe.with_name("pythonw.exe")
-            runner = exe
-            if pyw.exists():
-                runner = pyw
-            subprocess.Popen([str(runner), str(target), "--uninstall"], close_fds=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
         self.reject()
 
     def _import_clarity_csv(self) -> None:

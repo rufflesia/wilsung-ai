@@ -12,6 +12,7 @@ GHOST_OPACITY = 0.16
 NOTCH_FLARE_PX = 12.0
 ELASTIC_STRETCH_MAX_PX = 8.5
 ELASTIC_SQUEEZE_MAX_PX = 5.0
+COMPACT_CONTROLS_RESERVE_PX = 24
 
 
 def clamp_int(value: int, low: int, high: int) -> int:
@@ -383,3 +384,18 @@ def compute_top_right_anchored_pos(
     clamped_x = clamp_int(desired_x, screen_left, screen_right - new_w)
     clamped_y = clamp_int(desired_y, screen_top, screen_bottom - new_h)
     return clamped_x, clamped_y
+
+
+def compute_compact_reveal_inset(reserve_px: float, reveal: float) -> float:
+    r = max(0.0, min(1.0, float(reveal)))
+    return max(0.0, float(reserve_px) * (1.0 - r))
+
+
+def compute_compact_controls_opacity(reveal: float) -> float:
+    r = max(0.0, min(1.0, float(reveal)))
+    if r <= 0.14:
+        return 0.0
+    if r >= 0.88:
+        return 1.0
+    u = (r - 0.14) / (0.88 - 0.14)
+    return round(u * u * (3.0 - 2.0 * u), 4)

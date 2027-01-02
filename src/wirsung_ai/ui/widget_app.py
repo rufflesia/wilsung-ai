@@ -47,6 +47,7 @@ from PyQt6.QtWidgets import (
     QComboBox,
     QFrame,
     QGraphicsBlurEffect,
+    QGraphicsOpacityEffect,
     QGraphicsPixmapItem,
     QGraphicsScene,
     QHBoxLayout,
@@ -101,6 +102,9 @@ from wirsung_ai.ui.hidpi import (
 )
 from wirsung_ai.ui.login_dialog import LoginDialog
 from wirsung_ai.ui.notch_logic import (
+    COMPACT_CONTROLS_RESERVE_PX,
+    compute_compact_controls_opacity,
+    compute_compact_reveal_inset,
     GHOST_OPACITY,
     HOVER_GHOST_DELAY_MS,
     NOTCH_DODGE_DELAY_MS,
@@ -113,7 +117,6 @@ from wirsung_ai.ui.notch_logic import (
     compute_notch_dodge_target,
     compute_notch_flare,
     compute_pull_tension,
-    compute_top_right_anchored_pos,
     detect_snap_edge,
     format_taskbar_title,
     has_hidden_event_filters,
@@ -716,6 +719,8 @@ class BrandCardFrame(QFrame):
         self._corner_radius = 22.0
         self._dock_edge: Optional[str] = None
         self._pull_tension: float = 0.0
+        self._compact_controls_reserve: float = 0.0
+        self._compact_reveal: float = 0.0
 
     def set_ambient_color(self, color: QColor) -> None:
         if color != self._ambient_color:
@@ -744,7 +749,21 @@ class BrandCardFrame(QFrame):
     def corner_radius(self) -> float:
         return self._corner_radius
 
-    def base_visual_rect(self) -> QRectF:
+    def set_compact_hover_geometry(self, reserve_px: float, reveal: float) -> None:
+        new_res = max(0.0, float(reserve_px))
+        new_rev = max(0.0, min(1.0, float(reveal)))
+        if abs(new_res - self._compact_controls_reserve) > 0.01 or abs(new_rev - self._compact_reveal) > 0.002:
+            self._compact_controls_reserve = new_res
+            self._compact_reveal = new_rev
+            self.update()
+
+    def set_compact_reveal(self, reveal: float) -> None:
+        new_rev = max(0.0, min(1.0, float(reveal)))
+        if abs(new_rev - self._compact_reveal) > 0.002:
+            self._compact_reveal = new_rev
+            self.update()
+
+    def base_visual_rect_for_reveal(self, reveal: float) -> QRectF:
         l_adj = 0.5
         t_adj = 0.5
         r_adj = -0.5
@@ -759,7 +778,12 @@ class BrandCardFrame(QFrame):
         elif self._dock_edge == "right":
             l_adj = res
             r_adj = 0.0
+        elif self._compact_controls_reserve > 0.0:
+            r_adj = -0.5 - compute_compact_reveal_inset(self._compact_controls_reserve, reveal)
         return QRectF(self.rect()).adjusted(l_adj, t_adj, r_adj, b_adj)
+
+    def base_visual_rect(self) -> QRectF:
+        return self.base_visual_rect_for_reveal(self._compact_reveal)
 
     def visual_rect(self) -> QRectF:
         base = self.base_visual_rect()
@@ -777,6 +801,11 @@ class BrandCardFrame(QFrame):
 
     def visual_rect_in_parent(self) -> QRectF:
         vr = self.visual_rect()
+        off = self.pos()
+        return vr.translated(float(off.x()), float(off.y()))
+
+    def visual_rect_in_parent_for_reveal(self, reveal: float) -> QRectF:
+        vr = self.base_visual_rect_for_reveal(reveal)
         off = self.pos()
         return vr.translated(float(off.x()), float(off.y()))
 
@@ -913,8 +942,7 @@ class GlucoseWidget(QWidget):
         self._current_dot_hex: str = "#7D91AD"
         self._last_clock_wall_ts: float = time.time()
 
-        self._shadow_cache: Optional[QPixmap] = None
-        self._shadow_cache_key: Optional[Tuple[Any, ...]] = None
+        self._shadow_cache_map: Dict[Tuple[Any, ...], QPixmap] = {}
 
         self._morph_state: Optional[Dict[str, Any]] = None
         self._morph_anim = QVariantAnimation(self)
@@ -1027,11 +1055,27 @@ class GlucoseWidget(QWidget):
         else:
             self._hover_dwell_timer.stop()
 
+    def _apply_compact_reveal_progress(self, progress: float) -> None:
+        p = max(0.0, min(1.0, float(progress)))
+        self.card.set_compact_reveal(p)
+        btn_alpha = compute_compact_controls_opacity(p)
+        self._compact_controls_opacity.setOpacity(btn_alpha)
+        if btn_alpha > 0.01:
+            if not self.compact_controls.isVisible():
+                self.compact_controls.show()
+            self.compact_controls.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, btn_alpha < 0.45)
+        else:
+            if self.compact_controls.isVisible():
+                self.compact_controls.hide()
+            self.compact_controls.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.update()
+
     def _set_compact_controls_revealed(self, revealed: bool, animated: bool = True) -> None:
         if not self._compact_mode or self._dock_edge is not None:
             self._compact_controls_anim.stop()
             self._compact_controls_revealed = False
-            self.compact_controls.setMaximumWidth(0)
+            self.card.set_compact_hover_geometry(0.0, 0.0)
+            self._compact_controls_opacity.setOpacity(0.0)
             self.compact_controls.hide()
             return
         target_flag = bool(revealed)
@@ -1039,37 +1083,31 @@ class GlucoseWidget(QWidget):
             return
         self._compact_controls_revealed = target_flag
         self._compact_controls_anim.stop()
-        target_w = 0
+        target_p = 0.0
         if target_flag:
-            target_w = 24
-            self.compact_controls.show()
+            target_p = 1.0
         if not animated:
-            self.compact_controls.setMaximumWidth(target_w)
-            if target_w == 0:
-                self.compact_controls.hide()
-            self._invalidate_shadow_cache()
-            self.root_layout.activate()
-            self.outer_layout.activate()
-            self.adjustSize()
+            self._apply_compact_reveal_progress(target_p)
             return
-        self._compact_controls_anim.setDuration(145)
-        self._compact_controls_anim.setStartValue(self.compact_controls.maximumWidth())
-        self._compact_controls_anim.setEndValue(target_w)
+        dur_ms = 155
+        curve = QEasingCurve.Type.InOutCubic
+        if target_flag:
+            dur_ms = 185
+            curve = QEasingCurve.Type.OutCubic
+        self._compact_controls_anim.setDuration(dur_ms)
+        self._compact_controls_anim.setEasingCurve(curve)
+        self._compact_controls_anim.setStartValue(float(self.card._compact_reveal))
+        self._compact_controls_anim.setEndValue(target_p)
         self._compact_controls_anim.start()
 
-    def _on_compact_controls_anim_tick(self, _val: Any) -> None:
-        self._invalidate_shadow_cache()
-        self.root_layout.activate()
-        self.outer_layout.activate()
-        self.adjustSize()
+    def _on_compact_controls_anim_tick(self, val: Any) -> None:
+        self._apply_compact_reveal_progress(float(val))
 
     def _on_compact_controls_anim_done(self) -> None:
-        if not self._compact_controls_revealed:
-            self.compact_controls.hide()
-        self._invalidate_shadow_cache()
-        self.root_layout.activate()
-        self.outer_layout.activate()
-        self.adjustSize()
+        target_p = 0.0
+        if self._compact_controls_revealed:
+            target_p = 1.0
+        self._apply_compact_reveal_progress(target_p)
 
     def _current_screen(self, ref_point: Optional[QPoint] = None):
         if ref_point is not None:
@@ -1379,12 +1417,14 @@ class GlucoseWidget(QWidget):
 
         self.compact_dot = QLabel("●")
         self.compact_dot.setStyleSheet("color: #7D91AD; font-size: 9px;")
+        self.compact_dot.setAlignment(Qt.AlignmentFlag.AlignVCenter)
         self.compact_dot.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        self.hero_row.addWidget(self.compact_dot)
+        self.hero_row.addWidget(self.compact_dot, 0, Qt.AlignmentFlag.AlignVCenter)
 
         self.value_label = QLabel("---")
+        self.value_label.setAlignment(Qt.AlignmentFlag.AlignVCenter)
         self.value_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-        self.hero_row.addWidget(self.value_label)
+        self.hero_row.addWidget(self.value_label, 0, Qt.AlignmentFlag.AlignVCenter)
 
         self.meta_widget = QWidget()
         self.meta_widget.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
@@ -1392,11 +1432,13 @@ class GlucoseWidget(QWidget):
         self.meta_layout.setSpacing(2)
         self.meta_layout.setContentsMargins(0, 6, 0, 4)
 
-        arrow_unit_row = QHBoxLayout()
-        arrow_unit_row.setSpacing(6)
+        self.arrow_unit_row = QHBoxLayout()
+        self.arrow_unit_row.setContentsMargins(0, 0, 0, 0)
+        self.arrow_unit_row.setSpacing(6)
 
         self.arrow_label = QLabel("")
-        arrow_unit_row.addWidget(self.arrow_label)
+        self.arrow_label.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        self.arrow_unit_row.addWidget(self.arrow_label, 0, Qt.AlignmentFlag.AlignVCenter)
 
         self.delta_badge = QLabel("")
         self.delta_badge.setFont(QFont("DM Sans", 9, QFont.Weight.DemiBold))
@@ -1407,21 +1449,24 @@ class GlucoseWidget(QWidget):
             "border-radius: 8px; padding: 2px 7px;"
         )
         self.delta_badge.hide()
-        arrow_unit_row.addWidget(self.delta_badge)
-        arrow_unit_row.addStretch()
+        self.arrow_unit_row.addWidget(self.delta_badge, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.arrow_unit_row.addStretch()
 
-        self.meta_layout.addLayout(arrow_unit_row)
+        self.meta_layout.addLayout(self.arrow_unit_row)
 
         self.sub_label = QLabel()
         self.sub_label.setFont(QFont("DM Sans", 9))
         self.sub_label.setStyleSheet("color: #B0C0D6;")
         self.meta_layout.addWidget(self.sub_label)
 
-        self.hero_row.addWidget(self.meta_widget)
+        self.hero_row.addWidget(self.meta_widget, 0, Qt.AlignmentFlag.AlignVCenter)
         self.hero_row.addStretch()
 
         self.compact_controls = QWidget()
-        self.compact_controls.setMaximumWidth(0)
+        self.compact_controls.setFixedWidth(COMPACT_CONTROLS_RESERVE_PX)
+        cc_policy = self.compact_controls.sizePolicy()
+        cc_policy.setRetainSizeWhenHidden(True)
+        self.compact_controls.setSizePolicy(cc_policy)
         c_col = QVBoxLayout(self.compact_controls)
         c_col.setContentsMargins(6, 0, 0, 0)
         c_col.setSpacing(4)
@@ -1440,12 +1485,17 @@ class GlucoseWidget(QWidget):
         self.compact_min_btn.clicked.connect(self._minimize_to_taskbar)
         c_col.addWidget(self.compact_min_btn)
 
-        self._compact_controls_anim = QPropertyAnimation(self.compact_controls, b"maximumWidth", self)
+        self._compact_controls_opacity = QGraphicsOpacityEffect(self.compact_controls)
+        self._compact_controls_opacity.setOpacity(0.0)
+        self.compact_controls.setGraphicsEffect(self._compact_controls_opacity)
+        self.compact_controls.hide()
+
+        self._compact_controls_anim = QVariantAnimation(self)
         self._compact_controls_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._compact_controls_anim.valueChanged.connect(self._on_compact_controls_anim_tick)
         self._compact_controls_anim.finished.connect(self._on_compact_controls_anim_done)
 
-        self.hero_row.addWidget(self.compact_controls)
+        self.hero_row.addWidget(self.compact_controls, 0, Qt.AlignmentFlag.AlignVCenter)
         self.root_layout.addWidget(self.hero_container)
 
         self.chart = GlucoseChartWidget(self.i18n)
@@ -1695,8 +1745,7 @@ class GlucoseWidget(QWidget):
                     pill.setToolTip(period_name)
 
     def _invalidate_shadow_cache(self) -> None:
-        self._shadow_cache = None
-        self._shadow_cache_key = None
+        self._shadow_cache_map.clear()
 
     def _ensure_shadow_cache(self, card_rect: QRectF, edge: Optional[str], radius: float) -> Optional[QPixmap]:
         w = self.width()
@@ -1715,11 +1764,14 @@ class GlucoseWidget(QWidget):
             edge,
             round(radius, 1),
         )
-        if self._shadow_cache is not None and self._shadow_cache_key == key:
-            return self._shadow_cache
-        self._shadow_cache = render_smooth_shadow_pixmap(w, h, card_rect, edge, radius, dpr)
-        self._shadow_cache_key = key
-        return self._shadow_cache
+        cached = self._shadow_cache_map.get(key)
+        if cached is not None:
+            return cached
+        if len(self._shadow_cache_map) >= 4:
+            self._shadow_cache_map.clear()
+        rendered = render_smooth_shadow_pixmap(w, h, card_rect, edge, radius, dpr)
+        self._shadow_cache_map[key] = rendered
+        return rendered
 
     def _trigger_outer_waves(self, glucose_value: Optional[int]) -> None:
         color = get_wave_color(glucose_value)
@@ -1807,9 +1859,22 @@ class GlucoseWidget(QWidget):
         edge = self._dock_edge
 
         if not self._ghost_active and self.card._pull_tension <= 0.01:
-            shadow_pix = self._ensure_shadow_cache(card_rect, edge, base_radius)
-            if shadow_pix is not None:
-                painter.drawPixmap(0, 0, shadow_pix)
+            rev = self.card._compact_reveal
+            if self._compact_mode and edge is None and self.card._compact_controls_reserve > 0.0 and 0.005 < rev < 0.995:
+                s0 = self._ensure_shadow_cache(self.card.visual_rect_in_parent_for_reveal(0.0), None, base_radius)
+                s1 = self._ensure_shadow_cache(self.card.visual_rect_in_parent_for_reveal(1.0), None, base_radius)
+                painter.save()
+                if s0 is not None:
+                    painter.setOpacity(1.0 - rev)
+                    painter.drawPixmap(0, 0, s0)
+                if s1 is not None:
+                    painter.setOpacity(rev)
+                    painter.drawPixmap(0, 0, s1)
+                painter.restore()
+            else:
+                shadow_pix = self._ensure_shadow_cache(card_rect, edge, base_radius)
+                if shadow_pix is not None:
+                    painter.drawPixmap(0, 0, shadow_pix)
 
         if not self._outer_waves:
             return
@@ -1937,9 +2002,11 @@ class GlucoseWidget(QWidget):
             self.card.setMinimumWidth(0)
             self.card.setMaximumWidth(16777215)
 
+            self._apply_value_fonts()
             if self._dock_edge in ("left", "right"):
                 self.hero_container.hide()
                 self.vertical_notch.show()
+                self.compact_controls.setFixedWidth(0)
                 self._set_compact_controls_revealed(False, animated=False)
                 self.card.set_corner_radius(15.0)
                 if self._dock_edge == "left":
@@ -1953,6 +2020,7 @@ class GlucoseWidget(QWidget):
                 self.vertical_notch.hide()
                 self.hero_container.show()
                 self.compact_dot.show()
+                self.compact_controls.setFixedWidth(0)
                 self._set_compact_controls_revealed(False, animated=False)
                 self.card.set_corner_radius(15.0)
                 self.outer_layout.setContentsMargins(16, 0, 16, outer_free)
@@ -1966,8 +2034,11 @@ class GlucoseWidget(QWidget):
                 self.compact_dot.show()
                 self._compact_controls_anim.stop()
                 self._compact_controls_revealed = False
-                self.compact_controls.setMaximumWidth(0)
+                self.compact_controls.setFixedWidth(COMPACT_CONTROLS_RESERVE_PX)
+                self._compact_controls_opacity.setOpacity(0.0)
+                self.compact_controls.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
                 self.compact_controls.hide()
+                self.card.set_compact_hover_geometry(float(COMPACT_CONTROLS_RESERVE_PX), 0.0)
                 self.card.set_corner_radius(18.0)
                 self.outer_layout.setContentsMargins(15, 15, 15, 15)
                 pad_x = 13
@@ -1977,11 +2048,12 @@ class GlucoseWidget(QWidget):
                     pad_x = 11
                     pad_y = 6
                     spacing = 6
-                self.root_layout.setContentsMargins(pad_x, pad_y, pad_x, pad_y)
+                self.root_layout.setContentsMargins(pad_x, pad_y, 8, pad_y)
                 self.root_layout.setSpacing(0)
                 self.hero_row.setSpacing(spacing)
                 self.meta_layout.setContentsMargins(0, 0, 0, 0)
         else:
+            self._apply_value_fonts()
             self.vertical_notch.hide()
             self.hero_container.show()
             self.header_widget.show()
@@ -1996,8 +2068,10 @@ class GlucoseWidget(QWidget):
             self.compact_dot.hide()
             self._compact_controls_anim.stop()
             self._compact_controls_revealed = False
-            self.compact_controls.setMaximumWidth(0)
+            self.compact_controls.setFixedWidth(0)
+            self._compact_controls_opacity.setOpacity(0.0)
             self.compact_controls.hide()
+            self.card.set_compact_hover_geometry(0.0, 0.0)
 
             self.outer_layout.setContentsMargins(18, 18, 18, 18)
             self.card.set_corner_radius(22.0)
@@ -2010,8 +2084,11 @@ class GlucoseWidget(QWidget):
             if self.delta_badge.text() and not self._is_stale:
                 self.delta_badge.show()
 
-        self._apply_value_fonts()
         self._invalidate_shadow_cache()
+        self.card.ensurePolished()
+        self.arrow_unit_row.activate()
+        self.meta_layout.activate()
+        self.hero_row.activate()
         self.root_layout.activate()
         self.outer_layout.activate()
         self.adjustSize()
@@ -2891,8 +2968,10 @@ class GlucoseWidget(QWidget):
             self._set_compact_controls_revealed(False, animated=False)
 
         start_win_rect = QRect(self.geometry())
-        start_card_global = QRect(self.mapToGlobal(self.card.pos()), self.card.size())
-        start_pix = self.card.grab()
+        start_vr = self.card.visual_rect().toRect()
+        start_vr_parent = self.card.visual_rect_in_parent().toRect()
+        start_card_global = start_vr_parent.translated(start_win_rect.topLeft())
+        start_pix = self.card.grab(start_vr)
         start_radius = self.card.corner_radius
         ambient_color = QColor(self.card._ambient_color)
 
@@ -2906,26 +2985,21 @@ class GlucoseWidget(QWidget):
 
         new_w = self.width()
         new_h = self.height()
+        end_vr = self.card.visual_rect().toRect()
+        end_vr_parent = self.card.visual_rect_in_parent().toRect()
+        desired_tx = start_card_global.right() - end_vr_parent.right()
+        desired_ty = start_card_global.top() - end_vr_parent.top()
         if screen is not None:
             geo = screen.availableGeometry()
-            tx, ty = compute_top_right_anchored_pos(
-                start_win_rect.x(),
-                start_win_rect.y(),
-                start_win_rect.width(),
-                new_w,
-                new_h,
-                geo.left(),
-                geo.top(),
-                geo.left() + geo.width(),
-                geo.top() + geo.height(),
-            )
+            tx = clamp_int(desired_tx, geo.left(), geo.left() + geo.width() - new_w)
+            ty = clamp_int(desired_ty, geo.top(), geo.top() + geo.height() - new_h)
         else:
-            tx = start_win_rect.x() + start_win_rect.width() - new_w
-            ty = start_win_rect.y()
+            tx = desired_tx
+            ty = desired_ty
 
         end_win_rect = QRect(tx, ty, new_w, new_h)
-        end_card_global = QRect(QPoint(tx, ty) + self.card.pos(), self.card.size())
-        end_pix = self.card.grab()
+        end_card_global = end_vr_parent.translated(end_win_rect.topLeft())
+        end_pix = self.card.grab(end_vr)
         end_radius = self.card.corner_radius
 
         union_rect = start_win_rect.united(end_win_rect)
@@ -3208,7 +3282,6 @@ class GlucoseWidget(QWidget):
             and self._dock_edge is None
             and not self._dragging
             and self._morph_state is None
-           
         ):
             self._set_compact_controls_revealed(True, animated=True)
         self._schedule_hover_timer()
@@ -3264,6 +3337,8 @@ class GlucoseWidget(QWidget):
                 self._deactivate_notch_dodge(animated=False)
             self._just_undocked_edge = None
             self._pending_menu_refresh = False
+            if self._compact_mode and self._dock_edge is None and self._compact_controls_revealed:
+                self._set_compact_controls_revealed(False, animated=True)
             self._dragging = True
             self._drag_offset = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
             self.grabMouse()
@@ -3299,12 +3374,16 @@ class GlucoseWidget(QWidget):
                 s_bottom,
             ):
                 prev_edge = self._dock_edge
+                self.setUpdatesEnabled(False)
                 self._dock_edge = None
                 self._just_undocked_edge = prev_edge
                 self._apply_mode_layout()
-                self._drag_offset = QPoint(self.width() // 2, self.height() // 2)
+                vr = self.card.visual_rect_in_parent()
+                self._drag_offset = QPoint(int(round(vr.center().x())), int(round(vr.center().y())))
                 self.move(global_pt - self._drag_offset)
                 self._pending_menu_refresh = True
+                self.setUpdatesEnabled(True)
+                self.repaint()
             else:
                 tension = compute_pull_tension(
                     self._dock_edge,
@@ -3354,6 +3433,7 @@ class GlucoseWidget(QWidget):
                 self._just_undocked_edge = None
 
             if snap_edge is not None and snap_edge != self._just_undocked_edge:
+                self.setUpdatesEnabled(False)
                 self._dock_edge = snap_edge
                 self._apply_mode_layout()
                 nx, ny = compute_docked_position(
@@ -3370,8 +3450,8 @@ class GlucoseWidget(QWidget):
                 self.move(nx, ny)
                 self._drag_offset = global_pt - self.frameGeometry().topLeft()
                 self._pending_menu_refresh = True
-                self.setWindowOpacity(max(0.55, self._opacity * 0.80))
-                self._animate_opacity(self._opacity, duration_ms=140)
+                self.setUpdatesEnabled(True)
+                self.repaint()
                 event.accept()
                 return
 

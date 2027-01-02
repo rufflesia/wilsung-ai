@@ -1,7 +1,7 @@
 import time
 import uuid
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from wirsung_ai.storage import GlucoseStorage
 
@@ -315,3 +315,105 @@ class MLDataGateway:
             max_gap_minutes=round(max_gap, 1),
             confirmed_events_count=len(batch.events),
         )
+
+
+FORECAST_PROTOCOL_VERSION = "1.0"
+
+
+def build_forecast_payload(
+    batch: TimeWindowBatch,
+    horizons_min: Tuple[int, ...] = (15, 30, 60),
+) -> Dict[str, Any]:
+    clean_horizons: List[int] = []
+    for h in horizons_min:
+        h_int = int(h)
+        if 5 <= h_int <= 240:
+            clean_horizons.append(h_int)
+    if not clean_horizons:
+        clean_horizons = [30]
+
+    reading_items: List[Dict[str, Any]] = []
+    for r in batch.readings:
+        reading_items.append(
+            {
+                "epoch": int(r.epoch),
+                "value": int(r.value),
+                "trend": int(r.trend),
+            }
+        )
+
+    event_items: List[Dict[str, Any]] = []
+    for ev in batch.events:
+        if ev.status != "CONFIRMED":
+            continue
+        event_items.append(
+            {
+                "event_epoch": int(ev.event_epoch),
+                "event_type": str(ev.event_type),
+                "subtype": str(ev.subtype),
+                "value": float(ev.value),
+                "duration_min": float(ev.duration_min),
+                "intensity": str(ev.intensity),
+            }
+        )
+
+    return {
+        "protocol_version": FORECAST_PROTOCOL_VERSION,
+        "window": {
+            "start_epoch": int(batch.start_epoch),
+            "end_epoch": int(batch.end_epoch),
+        },
+        "horizons_min": clean_horizons,
+        "readings": reading_items,
+        "events": event_items,
+    }
+
+
+def parse_forecast_response(
+    payload: Dict[str, Any],
+    created_epoch: Optional[int] = None,
+) -> List[PredictionRecord]:
+    if not isinstance(payload, dict):
+        raise ValueError("Forecast response must be a JSON object.")
+    model_version = str(payload.get("model_version", "")).strip()
+    if not model_version:
+        raise ValueError("Forecast response is missing model_version.")
+    raw_preds = payload.get("predictions", [])
+    if not isinstance(raw_preds, list):
+        raise ValueError("Forecast predictions must be a list.")
+
+    if created_epoch is None:
+        now_ep = int(time.time())
+    else:
+        now_ep = int(created_epoch)
+
+    records: List[PredictionRecord] = []
+    for item in raw_preds:
+        if not isinstance(item, dict):
+            continue
+        horizon = int(item.get("horizon_min", 0))
+        if horizon < 5 or horizon > 240:
+            continue
+        p10 = float(item["p10"])
+        p50 = float(item["p50"])
+        p90 = float(item["p90"])
+        if p10 < 20.0 or p90 > 600.0 or p10 > p50 or p50 > p90:
+            continue
+        hypo_prob = max(0.0, min(1.0, float(item.get("hypo_prob", 0.0))))
+        quality = max(0.0, min(1.0, float(item.get("quality_score", 1.0))))
+        records.append(
+            PredictionRecord(
+                id=uuid.uuid4().hex[:12],
+                created_epoch=now_ep,
+                target_epoch=now_ep + horizon * 60,
+                horizon_min=horizon,
+                model_version=model_version,
+                p10=round(p10, 1),
+                p50=round(p50, 1),
+                p90=round(p90, 1),
+                hypo_prob=round(hypo_prob, 4),
+                quality_score=round(quality, 4),
+                actual_value=None,
+            )
+        )
+    return records

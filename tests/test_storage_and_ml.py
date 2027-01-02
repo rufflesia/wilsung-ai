@@ -4,7 +4,12 @@ import unittest
 from datetime import datetime
 from pathlib import Path
 
-from wirsung_ai.ml_interface import MLDataGateway
+from wirsung_ai.ml_interface import (
+    FORECAST_PROTOCOL_VERSION,
+    MLDataGateway,
+    build_forecast_payload,
+    parse_forecast_response,
+)
 from wirsung_ai.storage import GlucoseStorage
 
 
@@ -140,6 +145,57 @@ class TestStorageAndML(unittest.TestCase):
             stats_dup = st.import_clarity_csv(csv_file)
             self.assertEqual(stats_dup["readings_added"], 0)
             self.assertEqual(stats_dup["events_added"], 0)
+
+
+
+    def test_open_client_remote_forecast_protocol_roundtrip(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            st = GlucoseStorage(str(tdp / "g.json"), str(tdp / "e.json"), str(tdp / "d.db"))
+            gw = MLDataGateway(st)
+            now_ep = int(time.time())
+            dt = datetime.fromtimestamp(now_ep)
+            st.upsert_readings(
+                [
+                    {
+                        "date": dt.strftime("%Y-%m-%d"),
+                        "timestamp": dt.isoformat(timespec="seconds"),
+                        "epoch": now_ep,
+                        "value": 118,
+                        "mmol_l": 6.5,
+                        "trend": 4,
+                        "trend_description": "steady",
+                        "trend_arrow": "→",
+                        "source": "share",
+                    }
+                ]
+            )
+            st.add_manual_event("carb", 35.0, subtype="medium", unit="g", note="private_note_must_not_leave")
+            st.add_manual_event("exercise", 30.0, subtype="cardio", unit="min", offset_hours=1.5)
+
+            batch = gw.fetch_window(hours=6, confirmed_only=False)
+            payload = build_forecast_payload(batch, horizons_min=(15, 30, 60))
+            self.assertEqual(payload["protocol_version"], FORECAST_PROTOCOL_VERSION)
+            self.assertEqual(payload["horizons_min"], [15, 30, 60])
+            self.assertEqual(len(payload["readings"]), 1)
+            self.assertEqual(len(payload["events"]), 1)
+            self.assertNotIn("note", payload["events"][0])
+
+            parsed = parse_forecast_response(
+                {
+                    "model_version": "remote_v1",
+                    "predictions": [
+                        {"horizon_min": 30, "p10": 105.0, "p50": 118.0, "p90": 132.0, "hypo_prob": 0.04},
+                        {"horizon_min": 30, "p10": 150.0, "p50": 110.0, "p90": 130.0},
+                        {"horizon_min": 999, "p10": 100.0, "p50": 110.0, "p90": 120.0},
+                    ],
+                },
+                created_epoch=now_ep,
+            )
+            self.assertEqual(len(parsed), 1)
+            self.assertEqual(parsed[0].model_version, "remote_v1")
+            self.assertEqual(parsed[0].p50, 118.0)
+            self.assertEqual(parsed[0].target_epoch, now_ep + 1800)
 
 
 if __name__ == "__main__":

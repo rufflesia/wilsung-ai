@@ -1,6 +1,9 @@
 import unittest
 
 from wirsung_ai.ui.notch_logic import (
+    COMPACT_CONTROLS_RESERVE_PX,
+    compute_compact_controls_opacity,
+    compute_compact_reveal_inset,
     DOCK_BREAKAWAY_THRESHOLD,
     DOCK_SNAP_THRESHOLD,
     HOVER_GHOST_DELAY_MS,
@@ -271,6 +274,24 @@ class TestNotchAndUx(unittest.TestCase):
     def test_taskbar_title_supports_mmol_string_values(self) -> None:
         mmol_title = format_taskbar_title("6.5", "↗", False, "mmol/L", "Wirsung AI")
         self.assertEqual(mmol_title, "6.5 ↗ mmol/L")
+
+
+
+    def test_compact_hover_reveal_inset_and_opacity_curve(self) -> None:
+        self.assertEqual(compute_compact_reveal_inset(COMPACT_CONTROLS_RESERVE_PX, 0.0), float(COMPACT_CONTROLS_RESERVE_PX))
+        self.assertEqual(compute_compact_reveal_inset(COMPACT_CONTROLS_RESERVE_PX, 1.0), 0.0)
+        self.assertAlmostEqual(
+            compute_compact_reveal_inset(COMPACT_CONTROLS_RESERVE_PX, 0.5),
+            float(COMPACT_CONTROLS_RESERVE_PX) * 0.5,
+            places=2,
+        )
+
+        self.assertEqual(compute_compact_controls_opacity(0.0), 0.0)
+        self.assertEqual(compute_compact_controls_opacity(0.10), 0.0)
+        mid_op = compute_compact_controls_opacity(0.51)
+        self.assertGreater(mid_op, 0.35)
+        self.assertLess(mid_op, 0.65)
+        self.assertEqual(compute_compact_controls_opacity(1.0), 1.0)
 
 
 if __name__ == "__main__":

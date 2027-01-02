@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version label (default: 0.1.0)"
+        description: "Release version label (default: 0.5.2)"
         required: false
-        default: "0.5.0"
+        default: "0.5.2"
 
 permissions:
   contents: write
@@ -40,7 +40,7 @@ jobs:
         run: bandit -r src/ -ll -ii --skip B101,B404,B603
 
   build-windows:
-    name: Build Windows (.exe & Installers)
+    name: Build Windows (Inno Setup + SignPath)
     needs: [test-and-security]
     runs-on: windows-latest
     steps:
@@ -56,9 +56,26 @@ jobs:
           } elseif ("${{ inputs.version }}" -ne "") {
             $v = "${{ inputs.version }}"
           } else {
-            $v = "0.5.0"
+            $v = "0.5.2"
           }
           echo "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Sync PE version metadata with release tag
+        shell: pwsh
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          $parts = $v.Split(".")
+          if ($parts.Length -eq 3) {
+            $tuple = "$($parts[0]), $($parts[1]), $($parts[2]), 0"
+            $quad = "$($parts[0]).$($parts[1]).$($parts[2]).0"
+            $vf = "packaging/windows/version_info.txt"
+            $content = Get-Content -Raw -Path $vf
+            $content = [regex]::Replace($content, "filevers=\(\d+,\s*\d+,\s*\d+,\s*\d+\)", "filevers=($tuple)")
+            $content = [regex]::Replace($content, "prodvers=\(\d+,\s*\d+,\s*\d+,\s*\d+\)", "prodvers=($tuple)")
+            $content = [regex]::Replace($content, "StringStruct\('FileVersion',\s*'[^']+'\)", "StringStruct('FileVersion', '$quad')")
+            $content = [regex]::Replace($content, "StringStruct\('ProductVersion',\s*'[^']+'\)", "StringStruct('ProductVersion', '$quad')")
+            Set-Content -Path $vf -Value $content -Encoding UTF8 -NoNewline
+          }
 
       - name: Set up Python 3.12
         uses: actions/setup-python@v5
@@ -71,60 +88,103 @@ jobs:
           python -m pip install -r requirements.txt
           python -m pip install pyinstaller
 
-      - name: Build WirsungAI.exe
+      - name: Build WirsungAI.exe (No UPX + PE Metadata)
         shell: pwsh
         run: |
-          python -m PyInstaller --noconfirm --clean --windowed `
+          python -m PyInstaller --noconfirm --clean --noupx --windowed `
             --paths src `
             --name WirsungAI `
             --icon assets/wirsung_ai.ico `
+            --version-file packaging/windows/version_info.txt `
             --add-data "locales/dictionary.json;locales" `
             --add-data "assets;assets" `
             --collect-submodules pydexcom `
             --collect-submodules cryptography `
             src/wirsung_ai/__main__.py
 
-      - name: Package Portable ZIP and Embedded Payload
-        shell: pwsh
-        run: |
-          $v = "${{ steps.ver.outputs.version }}"
-          New-Item -ItemType Directory -Force -Path build | Out-Null
-          Compress-Archive -Path "dist/WirsungAI/*" -DestinationPath "build/payload.zip" -Force
-          Compress-Archive -Path "dist/WirsungAI/*" -DestinationPath "dist/WirsungAI-v$v-Windows-Portable.zip" -Force
+      - name: Upload unsigned WirsungAI.exe for SignPath
+        id: upload_app_unsigned
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: wirsung-app-unsigned
+          path: dist/WirsungAI/WirsungAI.exe
+          retention-days: 1
 
-      - name: Build WirsungAI Windows GUI Installer (.exe)
+      - name: Sign WirsungAI.exe via SignPath Foundation
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        uses: signpath/github-action-submit-signing-request@v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'wirsung-ai' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ steps.upload_app_unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed-app
+
+      - name: Apply signed WirsungAI.exe before Inno Setup
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
         shell: pwsh
         run: |
-          $v = "${{ steps.ver.outputs.version }}"
-          python -m PyInstaller --noconfirm --clean --onefile --windowed `
-            --paths src `
-            --name "WirsungAI-v$v-Windows-Installer" `
-            --icon assets/wirsung_ai.ico `
-            --add-data "locales/dictionary.json;locales" `
-            --add-data "assets;assets" `
-            --add-data "build/payload.zip;." `
-            --collect-submodules cryptography `
-            src/wirsung_ai/installer_wizard.py
+          $signed = Get-ChildItem -Path "signed-app" -Recurse -Filter "WirsungAI.exe" | Select-Object -First 1
+          if (-not $signed) {
+            throw "Signed WirsungAI.exe not found in signed-app output directory."
+          }
+          Copy-Item -Force $signed.FullName "dist/WirsungAI/WirsungAI.exe"
 
       - name: Build Inno Setup Installer (.exe)
         shell: pwsh
         run: |
           $v = "${{ steps.ver.outputs.version }}"
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
-          if (Test-Path $iscc) {
-            & $iscc "/DMyAppVersion=$v" "packaging/windows/wirsung_installer.iss"
-          } else {
-            Write-Host "ISCC.exe not found on runner, skipping Inno Setup build."
+          if (-not (Test-Path $iscc)) {
+            $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+            if ($cmd) { $iscc = $cmd.Source }
           }
+          if (-not (Test-Path $iscc)) {
+            throw "ISCC.exe (Inno Setup 6) not found on runner."
+          }
+          & $iscc "/DMyAppVersion=$v" "packaging/windows/wirsung_installer.iss"
 
-      - name: Upload Windows Artifacts
+      - name: Upload unsigned Setup.exe for SignPath
+        id: upload_setup_unsigned
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: wirsung-setup-unsigned
+          path: dist/WirsungAI-v*-Windows-Setup.exe
+          retention-days: 1
+
+      - name: Sign Windows Setup.exe via SignPath Foundation
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        uses: signpath/github-action-submit-signing-request@v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'wirsung-ai' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ steps.upload_setup_unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed-setup
+
+      - name: Apply signed Setup.exe
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        shell: pwsh
+        run: |
+          $v = "${{ steps.ver.outputs.version }}"
+          $signed = Get-ChildItem -Path "signed-setup" -Recurse -Filter "WirsungAI-v*-Windows-Setup.exe" | Select-Object -First 1
+          if (-not $signed) {
+            throw "Signed Setup.exe not found in signed-setup output directory."
+          }
+          Copy-Item -Force $signed.FullName "dist/WirsungAI-v$v-Windows-Setup.exe"
+
+      - name: Upload Windows Setup Artifact
         uses: actions/upload-artifact@v4
         with:
           name: wirsung-ai-windows
           path: |
-            dist/WirsungAI-v*-Windows-Installer.exe
             dist/WirsungAI-v*-Windows-Setup.exe
-            dist/WirsungAI-v*-Windows-Portable.zip
 
   build-linux:
     name: Build Linux (.deb & .tar.gz)
@@ -142,7 +202,7 @@ jobs:
           elif [[ -n "${{ inputs.version }}" ]]; then
             V="${{ inputs.version }}"
           else
-            V="0.5.0"
+            V="0.5.2"
           fi
           echo "version=${V}" >> "${GITHUB_OUTPUT}"
 
@@ -164,7 +224,14 @@ jobs:
 
       - name: Build Linux Binary
         run: |
-          python -m PyInstaller --noconfirm --clean --windowed             --paths src             --name WirsungAI             --add-data "locales/dictionary.json:locales"             --add-data "assets:assets"             --collect-submodules pydexcom             --collect-submodules cryptography             src/wirsung_ai/__main__.py
+          python -m PyInstaller --noconfirm --clean --noupx --windowed \
+            --paths src \
+            --name WirsungAI \
+            --add-data "locales/dictionary.json:locales" \
+            --add-data "assets:assets" \
+            --collect-submodules pydexcom \
+            --collect-submodules cryptography \
+            src/wirsung_ai/__main__.py
 
       - name: Package Linux Portable Archive (.tar.gz)
         run: |
@@ -202,8 +269,8 @@ jobs:
           Architecture: amd64
           Maintainer: Wirsung AI
           Depends: libxcb-cursor0, libxkbcommon0, libegl1, libgl1, libdbus-1-3, libfontconfig1
-          Description: Wirsung AI - AI-Powered Glucose Assistant & Desktop Widget
-           Desktop glucose monitoring widget compatible with Dexcom G7 / ONE+ / G6.
+          Description: Wirsung AI - Open-Source Glucose Desktop Client & Widget
+           Desktop glucose monitoring client compatible with Dexcom G7 / ONE+ / G6.
            Not affiliated with or endorsed by Dexcom, Inc.
           EOF
 
@@ -230,7 +297,7 @@ jobs:
             TAG="${GITHUB_REF_NAME}"
           else
             RAW="${{ inputs.version }}"
-            RAW="${RAW:-0.5.0}"
+            RAW="${RAW:-0.5.2}"
             TAG="v${RAW#v}"
           fi
           echo "name=${TAG}" >> "${GITHUB_OUTPUT}"
@@ -246,6 +313,11 @@ jobs:
         with:
           name: wirsung-ai-linux
           path: release-assets
+
+      - name: Generate SHA-256 Checksums
+        run: |
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
