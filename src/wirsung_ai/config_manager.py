@@ -24,6 +24,15 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "refresh_token": "",
         "expires_at": 0,
     },
+    "forecast_daemon": {
+        "enabled": False,
+        "base_url": "http://127.0.0.1:18421",
+        "auth_token": "",
+        "horizons_min": [15, 30, 60],
+        "history_hours": 6,
+        "timeout_seconds": 3.0,
+        "show_on_chart": True,
+    },
     "language": "auto",
     "glucose_unit": "mg/dL",
     "poll_interval_seconds": 60,
@@ -40,6 +49,7 @@ SENSITIVE_FIELDS: Tuple[Tuple[str, str], ...] = (
     ("dexcom_v3", "client_secret"),
     ("dexcom_v3", "access_token"),
     ("dexcom_v3", "refresh_token"),
+    ("forecast_daemon", "auth_token"),
 )
 
 

@@ -37,6 +37,11 @@ class TestInstallerAndRepoAudit(unittest.TestCase):
         security_txt = (REPO_ROOT / "SECURITY.md").read_text(encoding="utf-8")
         self.assertIn("SHA256SUMS.txt", security_txt)
         self.assertIn("SignPath Foundation", security_txt)
+        proto_doc = REPO_ROOT / "docs" / "LOCAL_DAEMON_PROTOCOL.md"
+        self.assertTrue(proto_doc.exists())
+        proto_txt = proto_doc.read_text(encoding="utf-8")
+        self.assertIn("/v1/health", proto_txt)
+        self.assertIn("/v1/forecast", proto_txt)
 
         readme_txt = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn(
@@ -50,12 +55,12 @@ class TestInstallerAndRepoAudit(unittest.TestCase):
         self.assertTrue(ver_file.exists())
         ver_txt = ver_file.read_text(encoding="utf-8")
         self.assertIn("Wirsung AI", ver_txt)
-        self.assertIn("0.5.2.0", ver_txt)
+        self.assertIn("0.6.0.0", ver_txt)
 
         iss_file = REPO_ROOT / "packaging" / "windows" / "wirsung_installer.iss"
         self.assertTrue(iss_file.exists())
         iss_txt = iss_file.read_text(encoding="utf-8")
-        self.assertIn('MyAppVersion "0.5.2"', iss_txt)
+        self.assertIn('MyAppVersion "0.6.0"', iss_txt)
         self.assertIn("VersionInfoCompany", iss_txt)
         self.assertIn("LicenseFile=..\\..\\LICENSE", iss_txt)
         self.assertIn("CloseApplications=yes", iss_txt)

@@ -109,7 +109,7 @@ def sanitize_secret_text(message: str) -> str:
         return ""
     cleaned = re.sub(r"Bearer\s+[A-Za-z0-9\-._~+/]+=*", "Bearer [REDACTED]", message, flags=re.IGNORECASE)
     cleaned = re.sub(
-        r"(password|client_secret|access_token|refresh_token|authorization)\s*[:=]\s*[^\s,&\'\"]+",
+        r"(password|client_secret|access_token|refresh_token|auth_token|daemon_token|authorization)\s*[:=]\s*[^\s,&\'\"]+",
         r"=[REDACTED]",
         cleaned,
         flags=re.IGNORECASE,

@@ -239,6 +239,89 @@ class MLDataGateway:
             )
         return record
 
+    def save_predictions(self, records: List[PredictionRecord]) -> int:
+        if not records:
+            return 0
+        saved = 0
+        with self.storage._db_session() as conn:
+            for record in records:
+                conn.execute(
+                    '''
+                    INSERT OR REPLACE INTO ml_predictions (
+                        id, created_epoch, target_epoch, horizon_min, model_version,
+                        p10, p50, p90, hypo_prob, quality_score, actual_value
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ''',
+                    (
+                        str(record.id),
+                        int(record.created_epoch),
+                        int(record.target_epoch),
+                        int(record.horizon_min),
+                        str(record.model_version),
+                        float(record.p10),
+                        float(record.p50),
+                        float(record.p90),
+                        float(record.hypo_prob),
+                        float(record.quality_score),
+                        record.actual_value,
+                    ),
+                )
+                saved += 1
+        return saved
+
+    def get_latest_active_predictions(
+        self,
+        now_epoch: Optional[int] = None,
+        max_age_seconds: int = 900,
+    ) -> List[Dict[str, Any]]:
+        if now_epoch is None:
+            now_ep = int(time.time())
+        else:
+            now_ep = int(now_epoch)
+        min_created = now_ep - int(max(60, max_age_seconds))
+        with self.storage._db_session() as conn:
+            latest_row = conn.execute(
+                '''
+                SELECT MAX(created_epoch) AS latest_created
+                FROM ml_predictions
+                WHERE created_epoch >= ?
+                ''',
+                (min_created,),
+            ).fetchone()
+            if latest_row is None or latest_row["latest_created"] is None:
+                return []
+            batch_created = int(latest_row["latest_created"])
+            rows = conn.execute(
+                '''
+                SELECT id, created_epoch, target_epoch, horizon_min, model_version,
+                       p10, p50, p90, hypo_prob, quality_score
+                FROM ml_predictions
+                WHERE created_epoch = ? AND target_epoch > ?
+                ORDER BY horizon_min ASC
+                LIMIT 12
+                ''',
+                (batch_created, now_ep - 60),
+            ).fetchall()
+
+        results: List[Dict[str, Any]] = []
+        for r in rows:
+            results.append(
+                {
+                    "id": str(r["id"]),
+                    "created_epoch": int(r["created_epoch"]),
+                    "target_epoch": int(r["target_epoch"]),
+                    "horizon_min": int(r["horizon_min"]),
+                    "model_version": str(r["model_version"]),
+                    "p10": float(r["p10"]),
+                    "p50": float(r["p50"]),
+                    "p90": float(r["p90"]),
+                    "hypo_prob": float(r["hypo_prob"]),
+                    "quality_score": float(r["quality_score"]),
+                }
+            )
+        return results
+
     def backfill_actuals(self, tolerance_seconds: int = 300) -> int:
         updated = 0
         with self.storage._db_session() as conn:
@@ -357,6 +440,18 @@ def build_forecast_payload(
             }
         )
 
+    context_items: List[Dict[str, Any]] = []
+    for dk in sorted(batch.daily_context.keys())[-7:]:
+        ctx = batch.daily_context[dk]
+        context_items.append(
+            {
+                "date_key": str(ctx.date_key),
+                "sleep_hours": float(ctx.sleep_hours),
+                "sleep_quality": int(ctx.sleep_quality),
+                "stress_level": int(ctx.stress_level),
+            }
+        )
+
     return {
         "protocol_version": FORECAST_PROTOCOL_VERSION,
         "window": {
@@ -366,6 +461,7 @@ def build_forecast_payload(
         "horizons_min": clean_horizons,
         "readings": reading_items,
         "events": event_items,
+        "daily_context": context_items,
     }
 
 

@@ -9,6 +9,7 @@ from pydexcom import Dexcom
 from wirsung_ai.analytics import compute_share_pull_params
 from wirsung_ai.config_manager import ConfigManager
 from wirsung_ai.dexcom_v3_client import DexcomV3Client
+from wirsung_ai.forecast_client import DEFAULT_DAEMON_URL, LocalForecastClient
 from wirsung_ai.i18n import detect_preferred_regions
 from wirsung_ai.ml_interface import MLDataGateway
 from wirsung_ai.security import sanitize_secret_text
@@ -69,11 +70,20 @@ class DexcomService:
         self._state_lock = threading.RLock()
         self._dexcom: Optional[Dexcom] = None
         self._v3_client: Optional[DexcomV3Client] = None
+        self._forecast_client: Optional[LocalForecastClient] = None
         self._stop_event = threading.Event()
         self._wake_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._initial_backfill_done = False
         self._last_v3_pull_ts = 0.0
+        self._last_forecast_ts = 0.0
+        self._last_forecast_reading_epoch = 0
+        self._last_daemon_status: Dict[str, Any] = {
+            "enabled": False,
+            "online": False,
+            "model_version": "",
+            "error": "",
+        }
         self._last_wall_ts = time.time()
         self._consecutive_failures = 0
 
@@ -82,8 +92,11 @@ class DexcomService:
             self.config = self.config_manager.load()
             self._dexcom = None
             self._v3_client = None
+            self._forecast_client = None
             self._initial_backfill_done = False
             self._last_v3_pull_ts = 0.0
+            self._last_forecast_ts = 0.0
+            self._last_forecast_reading_epoch = 0
             self._consecutive_failures = 0
         self.refresh_now()
 
@@ -136,6 +149,120 @@ class DexcomService:
                     on_tokens_updated=self._on_v3_tokens_updated,
                 )
             return self._v3_client
+
+    def _ensure_forecast_client(self) -> Optional[LocalForecastClient]:
+        with self._state_lock:
+            d_cfg = self.config.get("forecast_daemon", {})
+            if not isinstance(d_cfg, dict) or not bool(d_cfg.get("enabled", False)):
+                self._forecast_client = None
+                self._last_daemon_status = {
+                    "enabled": False,
+                    "online": False,
+                    "model_version": "",
+                    "error": "",
+                }
+                return None
+            if self._forecast_client is None:
+                base_url = str(d_cfg.get("base_url", DEFAULT_DAEMON_URL)).strip()
+                auth_token = str(d_cfg.get("auth_token", "")).strip()
+                timeout_sec = float(d_cfg.get("timeout_seconds", 3.0))
+                try:
+                    self._forecast_client = LocalForecastClient(
+                        base_url=base_url,
+                        auth_token=auth_token,
+                        timeout_seconds=timeout_sec,
+                    )
+                except ValueError as exc:
+                    self._last_daemon_status = {
+                        "enabled": True,
+                        "online": False,
+                        "model_version": "",
+                        "error": str(exc),
+                    }
+                    return None
+            return self._forecast_client
+
+    def _maybe_refresh_local_forecast(
+        self,
+        now_ts: float,
+        now_ep: int,
+        latest_reading: Optional[Dict[str, Any]],
+    ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+        client = self._ensure_forecast_client()
+        if client is None:
+            with self._state_lock:
+                status_copy = dict(self._last_daemon_status)
+            return [], status_copy
+
+        if latest_reading is None:
+            with self._state_lock:
+                status_copy = dict(self._last_daemon_status)
+            return [], status_copy
+
+        latest_ep = int(latest_reading.get("epoch", 0))
+        with self._state_lock:
+            d_cfg = self.config.get("forecast_daemon", {})
+            last_f_ts = self._last_forecast_ts
+            last_f_ep = self._last_forecast_reading_epoch
+
+        needs_pull = (latest_ep > last_f_ep) or ((now_ts - last_f_ts) >= 240.0)
+        if not needs_pull:
+            active_preds = self.ml_gateway.get_latest_active_predictions(now_epoch=now_ep)
+            with self._state_lock:
+                status_copy = dict(self._last_daemon_status)
+            return active_preds, status_copy
+
+        if (now_ts - last_f_ts) < 45.0 and latest_ep <= last_f_ep:
+            active_preds = self.ml_gateway.get_latest_active_predictions(now_epoch=now_ep)
+            with self._state_lock:
+                status_copy = dict(self._last_daemon_status)
+            return active_preds, status_copy
+
+        history_hours = max(2, min(48, int(d_cfg.get("history_hours", 6))))
+        raw_horizons = d_cfg.get("horizons_min", [15, 30, 60])
+        horizons: List[int] = []
+        if isinstance(raw_horizons, list):
+            for h_item in raw_horizons:
+                h_i = int(h_item)
+                if 5 <= h_i <= 240:
+                    horizons.append(h_i)
+        if not horizons:
+            horizons = [15, 30, 60]
+
+        batch = self.ml_gateway.fetch_window(hours=history_hours, end_epoch=now_ep, confirmed_only=True)
+        if not batch.readings:
+            return [], {"enabled": True, "online": False, "model_version": "", "error": ""}
+
+        res = client.request_forecast(
+            batch=batch,
+            horizons_min=tuple(horizons),
+            created_epoch=latest_ep,
+        )
+        with self._state_lock:
+            self._last_forecast_ts = now_ts
+            if res.ok and res.records:
+                self._last_forecast_reading_epoch = latest_ep
+                self._last_daemon_status = {
+                    "enabled": True,
+                    "online": True,
+                    "model_version": res.model_version,
+                    "latency_ms": res.latency_ms,
+                    "error": "",
+                }
+            else:
+                self._last_daemon_status = {
+                    "enabled": True,
+                    "online": False,
+                    "model_version": "",
+                    "latency_ms": res.latency_ms,
+                    "error": res.error,
+                }
+            status_copy = dict(self._last_daemon_status)
+
+        if res.ok and res.records:
+            self.ml_gateway.save_predictions(list(res.records))
+        active_preds = self.ml_gateway.get_latest_active_predictions(now_epoch=now_ep)
+        return active_preds, status_copy
 
     @staticmethod
     def _serialize_share_reading(reading: Any) -> Dict[str, Any]:
@@ -258,9 +385,12 @@ class DexcomService:
         if added_readings > 0:
             self.ml_gateway.backfill_actuals()
 
+        latest_now = self.storage.get_latest()
+        predictions, daemon_status = self._maybe_refresh_local_forecast(now_ts, now_ep, latest_now)
+
         return {
             "status": "ok",
-            "latest": self.storage.get_latest(),
+            "latest": latest_now,
             "new_count": added_readings,
             "new_events_count": added_events,
             "last_sync": datetime.now().isoformat(timespec="seconds"),
@@ -268,10 +398,17 @@ class DexcomService:
             "events_24h": self.storage.get_recent_events(hours=24, include_future_hours=12),
             "pending_plans": self.storage.get_pending_plans(),
             "averages": self.storage.get_average_glucose_stats(now_epoch=now_ep),
+            "predictions": predictions,
+            "daemon_status": daemon_status,
             "warnings": errors,
         }
 
     def get_cached_payload(self) -> Dict[str, Any]:
+        d_cfg = self.config.get("forecast_daemon", {})
+        daemon_enabled = bool(isinstance(d_cfg, dict) and d_cfg.get("enabled", False))
+        cached_preds: List[Dict[str, Any]] = []
+        if daemon_enabled:
+            cached_preds = self.ml_gateway.get_latest_active_predictions()
         return {
             "status": "cached",
             "latest": self.storage.get_latest(),
@@ -282,6 +419,13 @@ class DexcomService:
             "events_24h": self.storage.get_recent_events(hours=24, include_future_hours=12),
             "pending_plans": self.storage.get_pending_plans(),
             "averages": self.storage.get_average_glucose_stats(),
+            "predictions": cached_preds,
+            "daemon_status": {
+                "enabled": daemon_enabled,
+                "online": False,
+                "model_version": "",
+                "error": "",
+            },
             "warnings": [],
         }
 

@@ -7,7 +7,7 @@ Wirsung AI is an independent open-source desktop client (`GPL-3.0-or-later`) and
 ## 1. Open-Source Client Boundary & External Services
 
 - **GPL-3.0 Desktop Client:** All source code distributed in this repository and compiled into `WirsungAI.exe` / `WirsungAI` is licensed under **GNU GPL v3.0 or later (`GPL-3.0-or-later`)** in full compliance with PyQt6.
-- **Network Separation:** External services (such as Dexcom Share, Dexcom API v3, or any future optional remote forecasting API) are independent network services accessed exclusively over standard HTTPS/JSON protocols. No closed-source weights, proprietary inference libraries, or non-GPL binaries are embedded in or linked into Wirsung AI.
+- **Network Separation:** External and local sidecar services (such as Dexcom Share, Dexcom API v3, or an optional user-installed local loopback forecast daemon speaking `docs/LOCAL_DAEMON_PROTOCOL.md`) are independent processes accessed exclusively over standard HTTP/HTTPS + JSON protocols. No closed-source weights, proprietary inference libraries, or non-GPL binaries are embedded in or linked into Wirsung AI.
 
 ---
 

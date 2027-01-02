@@ -2272,6 +2272,14 @@ class GlucoseWidget(QWidget):
         act_avg.triggered.connect(self._toggle_show_averages)
         menu.addAction(act_avg)
 
+        d_cfg_menu = self.config_manager.data.get("forecast_daemon", {})
+        if isinstance(d_cfg_menu, dict) and bool(d_cfg_menu.get("enabled", False)):
+            act_fc = QAction(t("menu_show_forecast"), self)
+            act_fc.setCheckable(True)
+            act_fc.setChecked(bool(d_cfg_menu.get("show_on_chart", True)))
+            act_fc.triggered.connect(self._toggle_show_forecast)
+            menu.addAction(act_fc)
+
         act_ghost = QAction(t("menu_hover_ghost"), self)
         act_ghost.setCheckable(True)
         act_ghost.setChecked(self._hover_ghost_enabled)
@@ -2468,6 +2476,14 @@ class GlucoseWidget(QWidget):
             self._chart_pan_offset_sec = 0
             recent_24h = self._latest_payload.get("recent_24h", [])
             events_24h = self._latest_payload.get("events_24h", [])
+            preds = self._latest_payload.get("predictions", [])
+            d_cfg = self.config_manager.data.get("forecast_daemon", {})
+            show_fc = bool(
+                isinstance(d_cfg, dict)
+                and d_cfg.get("enabled", False)
+                and d_cfg.get("show_on_chart", True)
+            )
+            self.chart.set_predictions(preds, show_forecast=show_fc)
             self.chart.set_data(recent_24h, events_24h, self._range_hours, end_epoch=None)
             self.pan_next_btn.setEnabled(False)
             self.pan_live_btn.hide()
@@ -2891,6 +2907,15 @@ class GlucoseWidget(QWidget):
         self._ghost_guard.record_interaction(time.monotonic())
         self.sync_label.setText(self.i18n.t("refreshing"))
         self.service.request_gap_backfill()
+
+    def _toggle_show_forecast(self) -> None:
+        self._ghost_guard.record_interaction(time.monotonic())
+        d_cfg = self.config_manager.data.setdefault("forecast_daemon", {})
+        if isinstance(d_cfg, dict):
+            d_cfg["show_on_chart"] = not bool(d_cfg.get("show_on_chart", True))
+            self.config_manager.save()
+        self._refresh_chart_window()
+        self._refresh_tray_menu()
 
     def _toggle_show_averages(self) -> None:
         self._ghost_guard.record_interaction(time.monotonic())

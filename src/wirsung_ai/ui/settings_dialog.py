@@ -25,6 +25,12 @@ from PyQt6.QtWidgets import (
 from wirsung_ai.analytics import UNIT_MGDL, UNIT_MMOL, VALID_UNITS, normalize_glucose_unit
 from wirsung_ai.config_manager import ConfigManager
 from wirsung_ai.dexcom_v3_client import DexcomV3Client
+from wirsung_ai.forecast_client import (
+    DEFAULT_DAEMON_URL,
+    LocalForecastClient,
+    generate_daemon_token,
+    validate_local_daemon_url,
+)
 from wirsung_ai.i18n import I18nManager
 from wirsung_ai.ui.hidpi import build_crisp_window_icon
 from wirsung_ai.ui.login_dialog import LoginDialog
@@ -43,6 +49,7 @@ REFRESH_OPTIONS = [
 
 class SettingsDialog(QDialog):
     v3_auth_finished = pyqtSignal(bool, str, dict)
+    daemon_test_finished = pyqtSignal(bool, str, int, str)
 
     def __init__(
         self,
@@ -85,6 +92,7 @@ class SettingsDialog(QDialog):
         if not win_icon.isNull():
             self.setWindowIcon(win_icon)
         self.v3_auth_finished.connect(self._on_v3_auth_done)
+        self.daemon_test_finished.connect(self._on_daemon_test_done)
         self._build_ui()
         self._load_values()
         self.retranslate_ui()
@@ -373,6 +381,64 @@ class SettingsDialog(QDialog):
         ev_lay.addWidget(self.v3_drawer)
         root.addWidget(ev_card)
 
+        daemon_card = QFrame()
+        daemon_card.setProperty("class", "sectionCard")
+        daemon_card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        dm_lay = QVBoxLayout(daemon_card)
+        dm_lay.setContentsMargins(14, 10, 14, 10)
+        dm_lay.setSpacing(6)
+
+        self.daemon_toggle_btn = QPushButton()
+        self.daemon_toggle_btn.setProperty("class", "disclosureBtn")
+        self.daemon_toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.daemon_toggle_btn.clicked.connect(self._toggle_daemon_drawer)
+        dm_lay.addWidget(self.daemon_toggle_btn)
+
+        self.daemon_content = QWidget()
+        dc_lay = QVBoxLayout(self.daemon_content)
+        dc_lay.setContentsMargins(0, 6, 0, 2)
+        dc_lay.setSpacing(8)
+
+        self.daemon_enable_chk = QCheckBox()
+        dc_lay.addWidget(self.daemon_enable_chk)
+
+        self.daemon_chart_chk = QCheckBox()
+        dc_lay.addWidget(self.daemon_chart_chk)
+
+        self.daemon_url_input = QLineEdit()
+        dc_lay.addWidget(self.daemon_url_input)
+
+        tok_row = QHBoxLayout()
+        tok_row.setSpacing(6)
+        self.daemon_token_input = QLineEdit()
+        self.daemon_token_input.setEchoMode(QLineEdit.EchoMode.Password)
+        tok_row.addWidget(self.daemon_token_input, 1)
+
+        self.daemon_gen_btn = QPushButton("↻")
+        self.daemon_gen_btn.setFixedWidth(34)
+        self.daemon_gen_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.daemon_gen_btn.clicked.connect(self._generate_new_daemon_token)
+        tok_row.addWidget(self.daemon_gen_btn)
+        dc_lay.addLayout(tok_row)
+
+        dm_act = QHBoxLayout()
+        dm_act.setSpacing(8)
+        self.daemon_test_btn = QPushButton()
+        self.daemon_test_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.daemon_test_btn.clicked.connect(self._run_daemon_health_check)
+        dm_act.addWidget(self.daemon_test_btn)
+
+        self.daemon_status_lbl = QLabel("")
+        self.daemon_status_lbl.setStyleSheet("font-size: 10px; color: #7D91AD;")
+        self.daemon_status_lbl.setWordWrap(True)
+        dm_act.addWidget(self.daemon_status_lbl, 1)
+        dc_lay.addLayout(dm_act)
+
+        self.daemon_drawer = SmoothDrawer(self.daemon_content, duration_ms=220)
+        self.daemon_drawer.height_changed.connect(self._sync_dialog_height)
+        dm_lay.addWidget(self.daemon_drawer)
+        root.addWidget(daemon_card)
+
         btn_row = QHBoxLayout()
         btn_row.setSpacing(8)
 
@@ -442,6 +508,14 @@ class SettingsDialog(QDialog):
         self.v3_cid_input.setText(str(v3.get("client_id", "")))
         self.v3_csec_input.setText(str(v3.get("client_secret", "")))
 
+        d_cfg = cfg.get("forecast_daemon", {})
+        if not isinstance(d_cfg, dict):
+            d_cfg = {}
+        self.daemon_enable_chk.setChecked(bool(d_cfg.get("enabled", False)))
+        self.daemon_chart_chk.setChecked(bool(d_cfg.get("show_on_chart", True)))
+        self.daemon_url_input.setText(str(d_cfg.get("base_url", DEFAULT_DAEMON_URL)))
+        self.daemon_token_input.setText(str(d_cfg.get("auth_token", "")))
+
     def _select_poll(self, seconds: int) -> None:
         self._selected_poll = seconds
         if seconds in self._poll_buttons and not self._poll_buttons[seconds].isChecked():
@@ -470,6 +544,21 @@ class SettingsDialog(QDialog):
             arrow = "▾"
         self.v3_toggle_btn.setText(f"{arrow}  {self.i18n.t('settings_advanced_v3')}")
 
+    def _toggle_daemon_drawer(self) -> None:
+        next_state = not self.daemon_drawer.is_expanded
+        self.daemon_drawer.set_expanded(next_state, animated=True)
+        self._update_daemon_toggle_label()
+
+    def _update_daemon_toggle_label(self) -> None:
+        arrow = "▸"
+        if self.daemon_drawer.is_expanded:
+            arrow = "▾"
+        self.daemon_toggle_btn.setText(f"{arrow}  {self.i18n.t('settings_daemon_section')}")
+
+    def _generate_new_daemon_token(self) -> None:
+        self.daemon_token_input.setText(generate_daemon_token())
+        self.daemon_token_input.setEchoMode(QLineEdit.EchoMode.Normal)
+
     def retranslate_ui(self) -> None:
         t = self.i18n.t
         self.setWindowTitle(t("settings_title"))
@@ -494,6 +583,15 @@ class SettingsDialog(QDialog):
         else:
             self.v3_status_lbl.setText(t("settings_v3_disconnected"))
             self.v3_status_lbl.setStyleSheet("font-size: 10px; color: #7D91AD;")
+        self._update_daemon_toggle_label()
+        self.daemon_enable_chk.setText(t("settings_daemon_enable"))
+        self.daemon_chart_chk.setText(t("settings_daemon_show_chart"))
+        self.daemon_url_input.setPlaceholderText(t("settings_daemon_url_placeholder"))
+        self.daemon_token_input.setPlaceholderText(t("settings_daemon_token_placeholder"))
+        self.daemon_gen_btn.setToolTip(t("settings_daemon_gen_tip"))
+        self.daemon_test_btn.setText(t("settings_daemon_test_btn"))
+        if not self.daemon_status_lbl.text():
+            self.daemon_status_lbl.setText(t("settings_daemon_idle"))
         self.uninstall_btn.setText(t("settings_uninstall_btn"))
         self.cancel_btn.setText(t("settings_cancel"))
         self.save_btn.setText(t("settings_save"))
@@ -570,6 +668,47 @@ class SettingsDialog(QDialog):
             self.v3_status_lbl.setText(err[:42])
             self.v3_status_lbl.setStyleSheet("font-size: 10px; color: #FF453A;")
 
+    def _run_daemon_health_check(self) -> None:
+        raw_url = self.daemon_url_input.text().strip()
+        if not raw_url:
+            raw_url = DEFAULT_DAEMON_URL
+        try:
+            clean_url = validate_local_daemon_url(raw_url)
+        except ValueError:
+            self.daemon_status_lbl.setText(self.i18n.t("settings_daemon_invalid_url"))
+            self.daemon_status_lbl.setStyleSheet("font-size: 10px; color: #FF453A;")
+            return
+
+        token = self.daemon_token_input.text().strip()
+        self.daemon_test_btn.setEnabled(False)
+        self.daemon_status_lbl.setText("...")
+        self.daemon_status_lbl.setStyleSheet("font-size: 10px; color: #B0C0D6;")
+
+        def worker() -> None:
+            client = LocalForecastClient(base_url=clean_url, auth_token=token, timeout_seconds=2.5)
+            health = client.check_health()
+            if not self._closed_event.is_set():
+                try:
+                    self.daemon_test_finished.emit(health.ok, health.model_version, health.latency_ms, health.error)
+                except RuntimeError:
+                    return
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_daemon_test_done(self, ok: bool, model_version: str, latency_ms: int, err: str) -> None:
+        self.daemon_test_btn.setEnabled(True)
+        if ok:
+            self.daemon_status_lbl.setText(
+                self.i18n.t("settings_daemon_connected", model=model_version, ms=latency_ms)
+            )
+            self.daemon_status_lbl.setStyleSheet("font-size: 10px; color: #FDBA12;")
+        else:
+            msg = self.i18n.t("settings_daemon_offline")
+            if err and "Unauthorized" in err:
+                msg = err[:44]
+            self.daemon_status_lbl.setText(msg)
+            self.daemon_status_lbl.setStyleSheet("font-size: 10px; color: #FF453A;")
+
     def _save_and_accept(self) -> None:
         cfg = self.config_manager.data
         cfg["language"] = self.i18n.language
@@ -585,6 +724,34 @@ class SettingsDialog(QDialog):
             "refresh_token": str(self._v3_tokens.get("refresh_token", "")),
             "expires_at": int(self._v3_tokens.get("expires_at", 0)),
         }
+        raw_d_url = self.daemon_url_input.text().strip()
+        if not raw_d_url:
+            raw_d_url = DEFAULT_DAEMON_URL
+        daemon_enabled = self.daemon_enable_chk.isChecked()
+        try:
+            validated_url = validate_local_daemon_url(raw_d_url)
+        except ValueError:
+            if daemon_enabled:
+                self.daemon_status_lbl.setText(self.i18n.t("settings_daemon_invalid_url"))
+                self.daemon_status_lbl.setStyleSheet("font-size: 10px; color: #FF453A;")
+                if not self.daemon_drawer.is_expanded:
+                    self._toggle_daemon_drawer()
+                return
+            validated_url = DEFAULT_DAEMON_URL
+
+        existing_d = cfg.get("forecast_daemon", {})
+        if not isinstance(existing_d, dict):
+            existing_d = {}
+        cfg["forecast_daemon"] = {
+            "enabled": daemon_enabled,
+            "base_url": validated_url,
+            "auth_token": self.daemon_token_input.text().strip(),
+            "horizons_min": list(existing_d.get("horizons_min", [15, 30, 60])),
+            "history_hours": int(existing_d.get("history_hours", 6)),
+            "timeout_seconds": float(existing_d.get("timeout_seconds", 3.0)),
+            "show_on_chart": self.daemon_chart_chk.isChecked(),
+        }
+
         self.config_manager.save()
         if self.autostart_chk is not None:
             self._autostart_setter(self.autostart_chk.isChecked())

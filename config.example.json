@@ -23,5 +23,18 @@
   "events_file": "events_history.json",
   "db_file": "glucose_monitor.db",
   "retention_days": 365,
-  "glucose_unit": "mg/dL"
+  "glucose_unit": "mg/dL",
+  "forecast_daemon": {
+    "enabled": false,
+    "base_url": "http://127.0.0.1:18421",
+    "auth_token": "",
+    "horizons_min": [
+      15,
+      30,
+      60
+    ],
+    "history_hours": 6,
+    "timeout_seconds": 3.0,
+    "show_on_chart": true
+  }
 }

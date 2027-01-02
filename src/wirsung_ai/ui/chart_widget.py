@@ -106,12 +106,16 @@ class GlucoseChartWidget(QWidget):
             "source_ui": True,
         }
 
+        self._predictions: List[Dict[str, Any]] = []
+        self._show_forecast: bool = True
         self._points: List[Tuple[QPointF, Dict[str, Any]]] = []
         self._bar_items: List[Tuple[QRectF, QPointF, Dict[str, Any]]] = []
         self._event_markers: List[Tuple[QPointF, Dict[str, Any]]] = []
+        self._forecast_markers: List[Tuple[QPointF, Dict[str, Any]]] = []
         self._hovered_point: Optional[Tuple[QPointF, Dict[str, Any]]] = None
         self._hovered_bar: Optional[Tuple[QRectF, QPointF, Dict[str, Any]]] = None
         self._hovered_event: Optional[Tuple[QPointF, Dict[str, Any]]] = None
+        self._hovered_forecast: Optional[Tuple[QPointF, Dict[str, Any]]] = None
         self._last_plot_rect: QRectF = QRectF()
 
         self._panning: bool = False
@@ -177,6 +181,7 @@ class GlucoseChartWidget(QWidget):
         self._hovered_point = None
         self._hovered_bar = None
         self._hovered_event = None
+        self._hovered_forecast = None
         self._invalidate_cache()
         self.update()
 
@@ -192,6 +197,20 @@ class GlucoseChartWidget(QWidget):
         self._filters = dict(filters)
         self._invalidate_cache()
         self.update()
+
+    def set_predictions(
+        self,
+        predictions: List[Dict[str, Any]],
+        show_forecast: bool = True,
+    ) -> None:
+        cleaned = list(predictions)
+        flag = bool(show_forecast)
+        if cleaned != self._predictions or flag != self._show_forecast:
+            self._predictions = cleaned
+            self._show_forecast = flag
+            self._hovered_forecast = None
+            self._invalidate_cache()
+            self.update()
 
     def trigger_wave(self, glucose_value: Optional[int]) -> None:
         if self._end_epoch is not None:
@@ -324,10 +343,21 @@ class GlucoseChartWidget(QWidget):
                 best_ev_dist = d2
                 best_ev = (pt, ev)
 
+        best_fc: Optional[Tuple[QPointF, Dict[str, Any]]] = None
         best_bar: Optional[Tuple[QRectF, QPointF, Dict[str, Any]]] = None
         best_pt: Optional[Tuple[QPointF, Dict[str, Any]]] = None
 
         if best_ev is None:
+            best_fc_dist = 15.0 * 15.0
+            for pt, pred in self._forecast_markers:
+                dx = pt.x() - pos.x()
+                dy = pt.y() - pos.y()
+                d2 = dx * dx + dy * dy
+                if d2 < best_fc_dist:
+                    best_fc_dist = d2
+                    best_fc = (pt, pred)
+
+        if best_ev is None and best_fc is None:
             if self._chart_mode == "step_bars":
                 best_dx = 16.0
                 for rect_b, top_pt, bucket in self._bar_items:
@@ -349,10 +379,12 @@ class GlucoseChartWidget(QWidget):
 
         if (
             best_ev != self._hovered_event
+            or best_fc != self._hovered_forecast
             or best_pt != self._hovered_point
             or best_bar != self._hovered_bar
         ):
             self._hovered_event = best_ev
+            self._hovered_forecast = best_fc
             self._hovered_point = best_pt
             self._hovered_bar = best_bar
             self.update()
@@ -364,10 +396,12 @@ class GlucoseChartWidget(QWidget):
             self._hovered_point is not None
             or self._hovered_event is not None
             or self._hovered_bar is not None
+            or self._hovered_forecast is not None
         ):
             self._hovered_point = None
             self._hovered_bar = None
             self._hovered_event = None
+            self._hovered_forecast = None
             self.update()
         super().leaveEvent(event)
 
@@ -543,10 +577,21 @@ class GlucoseChartWidget(QWidget):
         painter.setPen(QPen(border_grad, 1.0))
         painter.drawPath(bg_path)
 
+        is_historical = self._end_epoch is not None
+        active_forecasts: List[Dict[str, Any]] = []
+        if (not is_historical) and self._show_forecast and self._predictions and self._readings:
+            last_read_ep = int(self._readings[-1]["epoch"])
+            for p_item in self._predictions:
+                if int(p_item.get("target_epoch", 0)) > last_read_ep:
+                    active_forecasts.append(p_item)
+
         values: List[int] = []
         for r in self._readings:
             if "value" in r:
                 values.append(int(r["value"]))
+        for fc in active_forecasts:
+            values.append(int(round(float(fc.get("p10", 100.0)))))
+            values.append(int(round(float(fc.get("p90", 100.0)))))
 
         if values:
             min_y = min(55, min(values) - 15)
@@ -633,8 +678,8 @@ class GlucoseChartWidget(QWidget):
         self._points.clear()
         self._bar_items.clear()
         self._event_markers.clear()
+        self._forecast_markers.clear()
 
-        is_historical = self._end_epoch is not None
         if is_historical:
             now_ts = float(self._end_epoch)
         else:
@@ -647,13 +692,22 @@ class GlucoseChartWidget(QWidget):
             now_ts = max(time.time(), float(max_ep))
 
         start_ts = now_ts - self._hours * 3600
-        span_x = max(1.0, float(now_ts - start_ts))
+        end_ts = now_ts
+        if active_forecasts:
+            max_fc_ep = int(active_forecasts[0]["target_epoch"])
+            for fc in active_forecasts:
+                t_ep = int(fc["target_epoch"])
+                if t_ep > max_fc_ep:
+                    max_fc_ep = t_ep
+            max_ext = now_ts + min(float(self._hours * 3600) * 0.45, 7200.0)
+            end_ts = max(now_ts, min(max_ext, float(max_fc_ep) + 180.0))
+        span_x = max(1.0, float(end_ts - start_ts))
 
         if not self._readings:
             painter.setPen(QColor(176, 192, 214, 140))
             painter.setFont(QFont("DM Sans", 9))
             painter.drawText(plot, Qt.AlignmentFlag.AlignCenter, self.i18n.t("no_data_range"))
-            self._draw_time_axis(painter, plot, start_ts, now_ts, span_x)
+            self._draw_time_axis(painter, plot, start_ts, end_ts, span_x)
             return
 
         for r in self._readings:
@@ -851,7 +905,56 @@ class GlucoseChartWidget(QWidget):
             self._event_markers.append((ep_pt, ev))
             self._draw_event_shape(painter, ep_pt, ev, False)
 
-        self._draw_time_axis(painter, plot, start_ts, now_ts, span_x)
+        if active_forecasts and self._points:
+            anchor_pt = self._points[-1][0]
+            now_x = anchor_pt.x()
+
+            now_div_pen = QPen(QColor(56, 189, 248, 72), 1.0, Qt.PenStyle.DotLine)
+            painter.setPen(now_div_pen)
+            painter.drawLine(QPointF(now_x, plot.top() + 2.0), QPointF(now_x, plot.bottom() - 2.0))
+
+            upper_pts: List[QPointF] = [anchor_pt]
+            median_pts: List[QPointF] = [anchor_pt]
+            lower_pts: List[QPointF] = [anchor_pt]
+
+            for fc in active_forecasts:
+                fx_ratio = (float(fc["target_epoch"]) - start_ts) / span_x
+                if fx_ratio < 0.0 or fx_ratio > 1.02:
+                    continue
+                fx = plot.left() + max(0.0, min(1.0, fx_ratio)) * plot.width()
+                y_hi = map_y(float(fc["p90"]))
+                y_mid = map_y(float(fc["p50"]))
+                y_lo = map_y(float(fc["p10"]))
+                upper_pts.append(QPointF(fx, y_hi))
+                median_pts.append(QPointF(fx, y_mid))
+                lower_pts.append(QPointF(fx, y_lo))
+                self._forecast_markers.append((QPointF(fx, y_mid), fc))
+
+            if len(median_pts) >= 2:
+                poly_pts = upper_pts + list(reversed(lower_pts))
+                band_poly = QPolygonF(poly_pts)
+                band_grad = QLinearGradient(now_x, 0.0, median_pts[-1].x(), 0.0)
+                band_grad.setColorAt(0.0, QColor(56, 189, 248, 52))
+                band_grad.setColorAt(1.0, QColor(56, 189, 248, 18))
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(band_grad)
+                painter.drawPolygon(band_poly)
+
+                fc_path = QPainterPath(median_pts[0])
+                for mpt in median_pts[1:]:
+                    fc_path.lineTo(mpt)
+                fc_pen = QPen(QColor(56, 189, 248, 225), 1.65, Qt.PenStyle.DashLine)
+                fc_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                painter.setPen(fc_pen)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawPath(fc_path)
+
+                for mpt, _fc in self._forecast_markers:
+                    painter.setPen(QPen(QColor(11, 23, 42, 230), 1.1))
+                    painter.setBrush(QColor("#38BDF8"))
+                    painter.drawEllipse(mpt, 3.0, 3.0)
+
+        self._draw_time_axis(painter, plot, start_ts, end_ts, span_x)
 
     @staticmethod
     def _draw_time_axis(
@@ -907,6 +1010,25 @@ class GlucoseChartWidget(QWidget):
             self._draw_event_shape(painter, h_pt, h_ev, True)
             tip_text = self._format_event_tooltip(h_ev)
             self._draw_tooltip(painter, rect, h_pt, tip_text, h_color)
+        elif self._hovered_forecast is not None:
+            f_pt, f_rec = self._hovered_forecast
+            f_color = QColor("#38BDF8")
+            if plot.isValid():
+                cross_pen = QPen(QColor(56, 189, 248, 70), 1.0, Qt.PenStyle.DashLine)
+                painter.setPen(cross_pen)
+                painter.drawLine(QPointF(f_pt.x(), plot.top()), QPointF(f_pt.x(), plot.bottom()))
+            painter.setPen(QPen(QColor(248, 250, 252, 235), 1.5))
+            painter.setBrush(f_color)
+            painter.drawEllipse(f_pt, 4.4, 4.4)
+            hm = int(f_rec.get("horizon_min", 0))
+            p50_s = format_glucose_value(float(f_rec.get("p50", 0.0)), self._unit)
+            p10_s = format_glucose_value(float(f_rec.get("p10", 0.0)), self._unit)
+            p90_s = format_glucose_value(float(f_rec.get("p90", 0.0)), self._unit)
+            tip_text = f"{self.i18n.t('chart_forecast_prefix')} +{hm}m · {p50_s} ({p10_s}–{p90_s}) {self._unit}"
+            hypo_p = float(f_rec.get("hypo_prob", 0.0))
+            if hypo_p >= 0.10:
+                tip_text = f"{tip_text} · ↓{int(round(hypo_p * 100.0))}%"
+            self._draw_tooltip(painter, rect, f_pt, tip_text, f_color)
         elif self._hovered_bar is not None:
             b_rect, b_top, bucket = self._hovered_bar
             avg_v = float(bucket["avg_value"])

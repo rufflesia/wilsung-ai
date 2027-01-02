@@ -181,7 +181,20 @@
     "chart_live_status": "Canlı Akış",
     "tip_pan_prev": "Geçmişe Kaydır (Grafikte sürükle veya tekerlek)",
     "tip_pan_next": "İleri Kaydır",
-    "tip_pan_live": "Canlı Görünüme Dön"
+    "tip_pan_live": "Canlı Görünüme Dön",
+    "settings_daemon_section": "Yerel AI Daemon (İsteğe Bağlı)",
+    "settings_daemon_enable": "Yerel tahmin motorunu etkinleştir (127.0.0.1)",
+    "settings_daemon_show_chart": "Grafikte tahmin çizgisi ve güven bandını göster",
+    "settings_daemon_url_placeholder": "http://127.0.0.1:18421",
+    "settings_daemon_token_placeholder": "Paylaşılan Bearer Token (isteğe bağlı)",
+    "settings_daemon_gen_tip": "Rastgele Güvenli Token Oluştur",
+    "settings_daemon_test_btn": "Bağlantıyı Test Et",
+    "settings_daemon_connected": "Bağlı · {model} ({ms} ms)",
+    "settings_daemon_offline": "Çevrimdışı / Erişilemedi",
+    "settings_daemon_invalid_url": "Yalnızca yerel adres (http://127.0.0.1:port)",
+    "settings_daemon_idle": "Kapalı · Harici sunucuya veri gitmez",
+    "menu_show_forecast": "Grafikte Tahmini Göster",
+    "chart_forecast_prefix": "Tahmin"
   },
   "en": {
     "lang_name": "English",
@@ -365,7 +378,20 @@
     "chart_live_status": "Live",
     "tip_pan_prev": "Pan Back (Drag or scroll chart)",
     "tip_pan_next": "Pan Forward",
-    "tip_pan_live": "Return to Live"
+    "tip_pan_live": "Return to Live",
+    "settings_daemon_section": "Local AI Daemon (Optional)",
+    "settings_daemon_enable": "Enable local forecast daemon (127.0.0.1)",
+    "settings_daemon_show_chart": "Show forecast curve & confidence band on chart",
+    "settings_daemon_url_placeholder": "http://127.0.0.1:18421",
+    "settings_daemon_token_placeholder": "Shared Bearer Token (optional)",
+    "settings_daemon_gen_tip": "Generate Random Secure Token",
+    "settings_daemon_test_btn": "Test Connection",
+    "settings_daemon_connected": "Connected · {model} ({ms} ms)",
+    "settings_daemon_offline": "Offline / Unreachable",
+    "settings_daemon_invalid_url": "Loopback only (http://127.0.0.1:port)",
+    "settings_daemon_idle": "Disabled · Data stays 100% local",
+    "menu_show_forecast": "Show Forecast on Chart",
+    "chart_forecast_prefix": "Forecast"
   },
   "de": {
     "lang_name": "Deutsch",
@@ -549,7 +575,20 @@
     "chart_live_status": "Live",
     "tip_pan_prev": "Zurückblättern (Ziehen oder Scrollen)",
     "tip_pan_next": "Vorwärtsblättern",
-    "tip_pan_live": "Zur Live-Ansicht"
+    "tip_pan_live": "Zur Live-Ansicht",
+    "settings_daemon_section": "Lokaler KI-Daemon (Optional)",
+    "settings_daemon_enable": "Lokalen Prognose-Daemon aktivieren (127.0.0.1)",
+    "settings_daemon_show_chart": "Prognosekurve & Konfidenzband im Diagramm zeigen",
+    "settings_daemon_url_placeholder": "http://127.0.0.1:18421",
+    "settings_daemon_token_placeholder": "Gemeinsamer Bearer-Token (optional)",
+    "settings_daemon_gen_tip": "Zufälligen sicheren Token erzeugen",
+    "settings_daemon_test_btn": "Verbindung testen",
+    "settings_daemon_connected": "Verbunden · {model} ({ms} ms)",
+    "settings_daemon_offline": "Offline / Nicht erreichbar",
+    "settings_daemon_invalid_url": "Nur Loopback (http://127.0.0.1:port)",
+    "settings_daemon_idle": "Deaktiviert · Daten bleiben lokal",
+    "menu_show_forecast": "Prognose im Diagramm zeigen",
+    "chart_forecast_prefix": "Prognose"
   },
   "es": {
     "lang_name": "Español",
@@ -733,7 +772,20 @@
     "chart_live_status": "En vivo",
     "tip_pan_prev": "Retroceder (Arrastra o usa la rueda)",
     "tip_pan_next": "Avanzar",
-    "tip_pan_live": "Volver a En vivo"
+    "tip_pan_live": "Volver a En vivo",
+    "settings_daemon_section": "Daemon de IA Local (Opcional)",
+    "settings_daemon_enable": "Activar daemon de predicción local (127.0.0.1)",
+    "settings_daemon_show_chart": "Mostrar curva y banda de predicción en el gráfico",
+    "settings_daemon_url_placeholder": "http://127.0.0.1:18421",
+    "settings_daemon_token_placeholder": "Token Bearer compartido (opcional)",
+    "settings_daemon_gen_tip": "Generar token seguro aleatorio",
+    "settings_daemon_test_btn": "Probar conexión",
+    "settings_daemon_connected": "Conectado · {model} ({ms} ms)",
+    "settings_daemon_offline": "Desconectado / Sin respuesta",
+    "settings_daemon_invalid_url": "Solo loopback (http://127.0.0.1:port)",
+    "settings_daemon_idle": "Desactivado · Datos 100% locales",
+    "menu_show_forecast": "Mostrar predicción en el gráfico",
+    "chart_forecast_prefix": "Predicción"
   },
   "fr": {
     "lang_name": "Français",
@@ -917,6 +969,19 @@
     "chart_live_status": "Direct",
     "tip_pan_prev": "Reculer (Glisser ou molette)",
     "tip_pan_next": "Avancer",
-    "tip_pan_live": "Retour au direct"
+    "tip_pan_live": "Retour au direct",
+    "settings_daemon_section": "Daemon IA Local (Optionnel)",
+    "settings_daemon_enable": "Activer le daemon de prévision local (127.0.0.1)",
+    "settings_daemon_show_chart": "Afficher la courbe et la bande de prévision",
+    "settings_daemon_url_placeholder": "http://127.0.0.1:18421",
+    "settings_daemon_token_placeholder": "Jeton Bearer partagé (optionnel)",
+    "settings_daemon_gen_tip": "Générer un jeton sécurisé",
+    "settings_daemon_test_btn": "Tester la connexion",
+    "settings_daemon_connected": "Connecté · {model} ({ms} ms)",
+    "settings_daemon_offline": "Hors ligne / Injoignable",
+    "settings_daemon_invalid_url": "Loopback uniquement (http://127.0.0.1:port)",
+    "settings_daemon_idle": "Désactivé · Données 100% locales",
+    "menu_show_forecast": "Afficher la prévision sur le graphique",
+    "chart_forecast_prefix": "Prévision"
   }
 }

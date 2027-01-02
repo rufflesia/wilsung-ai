@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version label (default: 0.5.2)"
+        description: "Release version label (default: 0.6.0)"
         required: false
-        default: "0.5.2"
+        default: "0.6.0"
 
 permissions:
   contents: write
@@ -56,7 +56,7 @@ jobs:
           } elseif ("${{ inputs.version }}" -ne "") {
             $v = "${{ inputs.version }}"
           } else {
-            $v = "0.5.2"
+            $v = "0.6.0"
           }
           echo "version=$v" >> $env:GITHUB_OUTPUT
 
@@ -202,7 +202,7 @@ jobs:
           elif [[ -n "${{ inputs.version }}" ]]; then
             V="${{ inputs.version }}"
           else
-            V="0.5.2"
+            V="0.6.0"
           fi
           echo "version=${V}" >> "${GITHUB_OUTPUT}"
 
@@ -297,7 +297,7 @@ jobs:
             TAG="${GITHUB_REF_NAME}"
           else
             RAW="${{ inputs.version }}"
-            RAW="${RAW:-0.5.2}"
+            RAW="${RAW:-0.6.0}"
             TAG="v${RAW#v}"
           fi
           echo "name=${TAG}" >> "${GITHUB_OUTPUT}"
