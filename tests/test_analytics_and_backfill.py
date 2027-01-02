@@ -25,6 +25,14 @@ from pathlib import Path
 from unittest.mock import patch
 
 from wirsung_ai.analytics import (
+    UNIT_MGDL,
+    UNIT_MMOL,
+    clamp_pan_offset_seconds,
+    format_glucose_delta,
+    format_glucose_value,
+    mgdl_to_mmol,
+    mmol_to_mgdl,
+    normalize_glucose_unit,
     DEXCOM_SHARE_MAX_COUNT,
     DEXCOM_SHARE_MAX_MINUTES,
     aggregate_bar_buckets,
@@ -207,6 +215,93 @@ class TestAnalyticsAndBackfill(unittest.TestCase):
             self.assertFalse(stats_10d["30d"]["sufficient"])
             self.assertFalse(stats_10d["90d"]["sufficient"])
             self.assertFalse(stats_10d["365d"]["sufficient"])
+
+
+
+    def test_glucose_unit_conversion_and_formatting(self) -> None:
+        self.assertEqual(normalize_glucose_unit("mmol/L"), UNIT_MMOL)
+        self.assertEqual(normalize_glucose_unit("MMOL"), UNIT_MMOL)
+        self.assertEqual(normalize_glucose_unit("mg/dL"), UNIT_MGDL)
+        self.assertEqual(normalize_glucose_unit(None), UNIT_MGDL)
+
+        self.assertAlmostEqual(mgdl_to_mmol(180.0), 10.0, places=1)
+        self.assertAlmostEqual(mgdl_to_mmol(70.0), 3.9, places=1)
+        self.assertEqual(mmol_to_mgdl(10.0), 180)
+        self.assertEqual(mmol_to_mgdl(6.5), 117)
+
+        self.assertEqual(format_glucose_value(118, UNIT_MGDL), "118")
+        self.assertEqual(format_glucose_value(118, UNIT_MMOL), "6.5")
+        self.assertEqual(format_glucose_value(None, UNIT_MMOL), "---")
+
+        self.assertEqual(format_glucose_delta(9, UNIT_MGDL), "+9")
+        self.assertEqual(format_glucose_delta(-9, UNIT_MGDL), "-9")
+        self.assertEqual(format_glucose_delta(9, UNIT_MMOL), "+0.5")
+        self.assertEqual(format_glucose_delta(-9, UNIT_MMOL), "-0.5")
+        self.assertEqual(format_glucose_delta(0, UNIT_MMOL), "0.0")
+
+    def test_event_delete_restore_undo_and_recent_manual_logs(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            st = GlucoseStorage(str(tdp / "g.json"), str(tdp / "e.json"), str(tdp / "d.db"))
+            ev = st.add_manual_event("carb", 45.0, subtype="medium", unit="g", note="Lunch undo test")
+            eid = str(ev["id"])
+
+            recent_before = st.get_recent_manual_events(hours=24, limit=6)
+            self.assertEqual(len(recent_before), 1)
+            self.assertEqual(recent_before[0]["id"], eid)
+
+            deleted = st.delete_event(eid)
+            self.assertIsNotNone(deleted)
+            self.assertEqual(deleted["note"], "Lunch undo test")
+            self.assertEqual(len(st.get_recent_manual_events(hours=24, limit=6)), 0)
+
+            restored_ok = st.restore_event(deleted)
+            self.assertTrue(restored_ok)
+            recent_after = st.get_recent_manual_events(hours=24, limit=6)
+            self.assertEqual(len(recent_after), 1)
+            self.assertEqual(recent_after[0]["id"], eid)
+            self.assertEqual(recent_after[0]["note"], "Lunch undo test")
+
+    def test_historical_chart_range_queries_and_pan_clamping(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            st = GlucoseStorage(str(tdp / "g.json"), str(tdp / "e.json"), str(tdp / "d.db"))
+            now_ep = int(time.time())
+            rows = []
+            for h_ago in range(72, 0, -1):
+                ep = now_ep - h_ago * 3600
+                dt = datetime.fromtimestamp(ep)
+                rows.append(
+                    {
+                        "date": dt.strftime("%Y-%m-%d"),
+                        "timestamp": dt.isoformat(timespec="seconds"),
+                        "epoch": ep,
+                        "value": 100 + (h_ago % 40),
+                        "mmol_l": 6.1,
+                        "trend": 4,
+                        "trend_description": "steady",
+                        "trend_arrow": "→",
+                        "source": "share",
+                    }
+                )
+            st.upsert_readings(rows)
+
+            oldest = st.get_oldest_reading_epoch()
+            self.assertEqual(oldest, now_ep - 72 * 3600)
+
+            self.assertEqual(clamp_pan_offset_seconds(1200, 3, now_ep, oldest), 0)
+            self.assertEqual(clamp_pan_offset_seconds(-3600, 3, now_ep, oldest), -3600)
+            far_clamped = clamp_pan_offset_seconds(-1000 * 3600, 3, now_ep, oldest)
+            self.assertGreaterEqual(far_clamped, -72 * 3600)
+            self.assertLess(far_clamped, -70 * 3600)
+
+            window_end = now_ep - 48 * 3600
+            window_start = window_end - 6 * 3600
+            sliced = st.get_readings_range(window_start, window_end)
+            self.assertGreaterEqual(len(sliced), 6)
+            for item in sliced:
+                self.assertGreaterEqual(int(item["epoch"]), window_start)
+                self.assertLessEqual(int(item["epoch"]), window_end)
 
 
 if __name__ == "__main__":

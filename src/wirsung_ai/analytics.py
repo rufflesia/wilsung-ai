@@ -4,6 +4,11 @@ from typing import Any, Dict, List, Optional, Tuple
 DEXCOM_SHARE_MAX_MINUTES = 1440
 DEXCOM_SHARE_MAX_COUNT = 288
 
+UNIT_MGDL = "mg/dL"
+UNIT_MMOL = "mmol/L"
+VALID_UNITS = (UNIT_MGDL, UNIT_MMOL)
+MGDL_PER_MMOL = 18.0182
+
 AVERAGE_PERIOD_SPECS: Tuple[Dict[str, Any], ...] = (
     {"key": "3d", "days": 3, "min_span_hours": 36.0, "min_readings": 120},
     {"key": "7d", "days": 7, "min_span_hours": 96.0, "min_readings": 400},
@@ -11,6 +16,78 @@ AVERAGE_PERIOD_SPECS: Tuple[Dict[str, Any], ...] = (
     {"key": "90d", "days": 90, "min_span_hours": 1080.0, "min_readings": 4500},
     {"key": "365d", "days": 365, "min_span_hours": 4320.0, "min_readings": 18000},
 )
+
+
+def normalize_glucose_unit(unit: Optional[str]) -> str:
+    if unit is None:
+        return UNIT_MGDL
+    clean = str(unit).strip().lower()
+    if clean in ("mmol", "mmol/l", "mmol_l"):
+        return UNIT_MMOL
+    return UNIT_MGDL
+
+
+def mgdl_to_mmol(mgdl: float) -> float:
+    return round(float(mgdl) / MGDL_PER_MMOL, 1)
+
+
+def mmol_to_mgdl(mmol: float) -> int:
+    return int(round(float(mmol) * MGDL_PER_MMOL))
+
+
+def format_glucose_value(
+    mgdl: Optional[float],
+    unit: str = UNIT_MGDL,
+    precision_mgdl: int = 0,
+) -> str:
+    if mgdl is None:
+        return "---"
+    resolved = normalize_glucose_unit(unit)
+    if resolved == UNIT_MMOL:
+        return f"{mgdl_to_mmol(float(mgdl)):.1f}"
+    if precision_mgdl > 0:
+        return f"{round(float(mgdl), precision_mgdl):.{precision_mgdl}f}"
+    return str(int(round(float(mgdl))))
+
+
+def format_glucose_delta(delta_mgdl: float, unit: str = UNIT_MGDL) -> str:
+    resolved = normalize_glucose_unit(unit)
+    if resolved == UNIT_MMOL:
+        val = round(float(delta_mgdl) / MGDL_PER_MMOL, 1)
+        if abs(val) < 0.05:
+            return "0.0"
+        sign = ""
+        if val > 0.0:
+            sign = "+"
+        return f"{sign}{val:.1f}"
+    val_i = int(round(float(delta_mgdl)))
+    sign = ""
+    if val_i > 0:
+        sign = "+"
+    return f"{sign}{val_i}"
+
+
+def clamp_pan_offset_seconds(
+    offset_sec: int,
+    window_hours: int,
+    now_epoch: int,
+    oldest_epoch: Optional[int],
+) -> int:
+    off = int(offset_sec)
+    if off >= 0:
+        return 0
+    if oldest_epoch is None:
+        return 0
+    min_end_epoch = int(oldest_epoch) + 900
+    min_offset = min_end_epoch - int(now_epoch)
+    if min_offset > 0:
+        min_offset = 0
+    max_lookback = -365 * 86400
+    if min_offset < max_lookback:
+        min_offset = max_lookback
+    if off < min_offset:
+        return int(min_offset)
+    return off
 
 
 def compute_share_pull_params(

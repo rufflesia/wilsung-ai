@@ -3,7 +3,7 @@ import time
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
-from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer
+from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import (
     QColor,
     QFont,
@@ -16,7 +16,13 @@ from PyQt6.QtGui import (
 )
 from PyQt6.QtWidgets import QWidget
 
-from wirsung_ai.analytics import aggregate_bar_buckets
+from wirsung_ai.analytics import (
+    UNIT_MGDL,
+    UNIT_MMOL,
+    aggregate_bar_buckets,
+    format_glucose_value,
+    normalize_glucose_unit,
+)
 from wirsung_ai.i18n import I18nManager
 
 
@@ -76,6 +82,8 @@ def _top_rounded_rect_path(rect: QRectF, radius: float) -> QPainterPath:
 
 
 class GlucoseChartWidget(QWidget):
+    pan_requested = pyqtSignal(int)
+
     def __init__(self, i18n: I18nManager, parent: Optional[QWidget] = None):
         super().__init__(parent)
         self.i18n = i18n
@@ -85,6 +93,8 @@ class GlucoseChartWidget(QWidget):
         self._readings: List[Dict[str, Any]] = []
         self._events: List[Dict[str, Any]] = []
         self._hours: int = 3
+        self._end_epoch: Optional[int] = None
+        self._unit: str = UNIT_MGDL
         self._chart_mode: str = "line_dots"
         self._filters: Dict[str, bool] = {
             "carb": True,
@@ -104,6 +114,10 @@ class GlucoseChartWidget(QWidget):
         self._hovered_event: Optional[Tuple[QPointF, Dict[str, Any]]] = None
         self._last_plot_rect: QRectF = QRectF()
 
+        self._panning: bool = False
+        self._pan_last_x: float = 0.0
+        self._pan_accum_sec: float = 0.0
+
         self._data_revision: int = 0
         self._static_cache: Optional[QPixmap] = None
         self._static_cache_key: Optional[Tuple[Any, ...]] = None
@@ -122,26 +136,41 @@ class GlucoseChartWidget(QWidget):
         self._invalidate_cache()
         self.update()
 
+    def set_unit(self, unit: str) -> None:
+        normalized = normalize_glucose_unit(unit)
+        if normalized != self._unit:
+            self._unit = normalized
+            self._invalidate_cache()
+            self.update()
+
     def set_data(
         self,
-        readings_24h: List[Dict[str, Any]],
-        events_24h: List[Dict[str, Any]],
+        readings: List[Dict[str, Any]],
+        events: List[Dict[str, Any]],
         hours: int,
+        end_epoch: Optional[int] = None,
     ) -> None:
         self._hours = hours
-        now_ts = int(time.time())
-        cutoff = now_ts - hours * 3600
+        self._end_epoch = end_epoch
+        if end_epoch is None:
+            ref_end = int(time.time())
+            ev_upper = ref_end + 300
+        else:
+            ref_end = int(end_epoch)
+            ev_upper = ref_end
+        cutoff = ref_end - hours * 3600
 
         filtered_readings: List[Dict[str, Any]] = []
-        for r in readings_24h:
-            if int(r.get("epoch", 0)) >= cutoff:
+        for r in readings:
+            ep = int(r.get("epoch", 0))
+            if ep >= cutoff and ep <= ref_end + 300:
                 filtered_readings.append(r)
         self._readings = filtered_readings
 
         filtered_events: List[Dict[str, Any]] = []
-        for ev in events_24h:
+        for ev in events:
             ep = int(ev.get("event_epoch", 0))
-            if ep >= cutoff and ep <= now_ts + 300:
+            if ep >= cutoff and ep <= ev_upper:
                 filtered_events.append(ev)
         self._events = filtered_events
 
@@ -165,6 +194,8 @@ class GlucoseChartWidget(QWidget):
         self.update()
 
     def trigger_wave(self, glucose_value: Optional[int]) -> None:
+        if self._end_epoch is not None:
+            return
         color = get_wave_color(glucose_value)
         now = time.monotonic()
         for idx in range(2):
@@ -216,8 +247,72 @@ class GlucoseChartWidget(QWidget):
                 return False
         return True
 
+    def wheelEvent(self, event) -> None:
+        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            event.ignore()
+            return
+        delta = event.angleDelta().y()
+        if delta == 0:
+            delta = event.angleDelta().x()
+        if delta == 0:
+            event.ignore()
+            return
+        step_sec = max(900, (self._hours * 3600) // 4)
+        if delta > 0:
+            self.pan_requested.emit(step_sec)
+        else:
+            self.pan_requested.emit(-step_sec)
+        event.accept()
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            pos = event.position()
+            if self._last_plot_rect.isValid() and self._last_plot_rect.contains(pos):
+                self._panning = True
+                self._pan_last_x = float(pos.x())
+                self._pan_accum_sec = 0.0
+                self.setCursor(Qt.CursorShape.ClosedHandCursor)
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if self._panning and event.button() == Qt.MouseButton.LeftButton:
+            self._panning = False
+            self._pan_accum_sec = 0.0
+            if self._last_plot_rect.isValid() and self._last_plot_rect.contains(event.position()):
+                self.setCursor(Qt.CursorShape.OpenHandCursor)
+            else:
+                self.unsetCursor()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
     def mouseMoveEvent(self, event) -> None:
         pos = event.position()
+
+        if self._panning:
+            if not (event.buttons() & Qt.MouseButton.LeftButton):
+                self._panning = False
+                self.unsetCursor()
+                return
+            plot_w = max(40.0, float(self._last_plot_rect.width()))
+            dx = float(pos.x()) - self._pan_last_x
+            self._pan_last_x = float(pos.x())
+            sec_per_px = float(self._hours * 3600) / plot_w
+            self._pan_accum_sec += (-dx) * sec_per_px
+            if abs(self._pan_accum_sec) >= 300.0:
+                emit_sec = int(round(self._pan_accum_sec / 300.0)) * 300
+                self._pan_accum_sec -= float(emit_sec)
+                if emit_sec != 0:
+                    self.pan_requested.emit(emit_sec)
+            event.accept()
+            return
+
+        if self._last_plot_rect.isValid() and self._last_plot_rect.contains(pos):
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
+        else:
+            self.unsetCursor()
 
         best_ev: Optional[Tuple[QPointF, Dict[str, Any]]] = None
         best_ev_dist = 14.0 * 14.0
@@ -263,6 +358,8 @@ class GlucoseChartWidget(QWidget):
             self.update()
 
     def leaveEvent(self, event) -> None:
+        self._panning = False
+        self.unsetCursor()
         if (
             self._hovered_point is not None
             or self._hovered_event is not None
@@ -379,7 +476,8 @@ class GlucoseChartWidget(QWidget):
         elif ev_type == "exercise":
             label = f"{self.i18n.t('filter_exercise')} {val:g}m"
         elif ev_type == "bgm":
-            label = f"{self.i18n.t('filter_bgm')} {val:g}"
+            val_fmt = format_glucose_value(val, self._unit)
+            label = f"{self.i18n.t('filter_bgm')} {val_fmt} {self._unit}"
         else:
             if sub == "sleep" and val > 0:
                 label = f"{self.i18n.t('sub_sleep')} {val:g}h"
@@ -396,7 +494,7 @@ class GlucoseChartWidget(QWidget):
         w = max(1, self.width())
         h = max(1, self.height())
         dpr = max(1.0, float(self.devicePixelRatioF()))
-        cache_key = (w, h, round(dpr, 2), self._data_revision, self.i18n.language)
+        cache_key = (w, h, round(dpr, 2), self._data_revision, self.i18n.language, self._unit)
         if self._static_cache is not None and self._static_cache_key == cache_key:
             return self._static_cache
 
@@ -417,7 +515,7 @@ class GlucoseChartWidget(QWidget):
         return pix
 
     def _render_static_layer(self, painter: QPainter, rect: QRectF) -> None:
-        pad_l = 32.0
+        pad_l = 34.0
         pad_r = 12.0
         pad_t = 14.0
         pad_b = 22.0
@@ -437,7 +535,10 @@ class GlucoseChartWidget(QWidget):
         painter.fillPath(bg_path, bg_grad)
 
         border_grad = QLinearGradient(0, rect.top(), 0, rect.bottom())
-        border_grad.setColorAt(0.0, QColor(253, 186, 18, 42))
+        if self._end_epoch is not None:
+            border_grad.setColorAt(0.0, QColor(56, 189, 248, 72))
+        else:
+            border_grad.setColorAt(0.0, QColor(253, 186, 18, 42))
         border_grad.setColorAt(1.0, QColor(148, 163, 184, 22))
         painter.setPen(QPen(border_grad, 1.0))
         painter.drawPath(bg_path)
@@ -502,13 +603,19 @@ class GlucoseChartWidget(QWidget):
         label_font = QFont("DM Sans", 8, QFont.Weight.DemiBold)
         painter.setFont(label_font)
 
+        hi_lbl = "180"
+        lo_lbl = "70"
+        if self._unit == UNIT_MMOL:
+            hi_lbl = "10.0"
+            lo_lbl = "3.9"
+
         painter.setPen(ref_pen_hi)
         painter.drawLine(QPointF(plot.left(), y_180), QPointF(plot.right(), y_180))
         painter.setPen(QColor(200, 214, 234, 178))
         painter.drawText(
             QRectF(2, y_180 - 7, pad_l - 6, 14),
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-            "180",
+            hi_lbl,
         )
 
         painter.setPen(ref_pen_lo)
@@ -517,7 +624,7 @@ class GlucoseChartWidget(QWidget):
         painter.drawText(
             QRectF(2, y_70 - 7, pad_l - 6, 14),
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-            "70",
+            lo_lbl,
         )
 
         painter.setPen(QPen(QColor(176, 192, 214, 26), 1.0))
@@ -527,21 +634,27 @@ class GlucoseChartWidget(QWidget):
         self._bar_items.clear()
         self._event_markers.clear()
 
+        is_historical = self._end_epoch is not None
+        if is_historical:
+            now_ts = float(self._end_epoch)
+        else:
+            max_ep = int(time.time())
+            if self._readings:
+                for r in self._readings:
+                    ep_val = int(r["epoch"])
+                    if ep_val > max_ep:
+                        max_ep = ep_val
+            now_ts = max(time.time(), float(max_ep))
+
+        start_ts = now_ts - self._hours * 3600
+        span_x = max(1.0, float(now_ts - start_ts))
+
         if not self._readings:
             painter.setPen(QColor(176, 192, 214, 140))
             painter.setFont(QFont("DM Sans", 9))
             painter.drawText(plot, Qt.AlignmentFlag.AlignCenter, self.i18n.t("no_data_range"))
+            self._draw_time_axis(painter, plot, start_ts, now_ts, span_x)
             return
-
-        max_ep = int(self._readings[0]["epoch"])
-        for r in self._readings:
-            ep_val = int(r["epoch"])
-            if ep_val > max_ep:
-                max_ep = ep_val
-
-        now_ts = max(time.time(), float(max_ep))
-        start_ts = now_ts - self._hours * 3600
-        span_x = max(1.0, float(now_ts - start_ts))
 
         for r in self._readings:
             x_ratio = (float(r["epoch"]) - start_ts) / span_x
@@ -680,7 +793,7 @@ class GlucoseChartWidget(QWidget):
             min_dot_dx = 2.1
         for idx, (pt, r) in enumerate(self._points):
             c = get_glucose_color(int(r["value"]))
-            if idx == last_idx:
+            if idx == last_idx and not is_historical:
                 if self._chart_mode != "step_bars":
                     halo = QColor(c)
                     halo.setAlpha(75)
@@ -738,11 +851,21 @@ class GlucoseChartWidget(QWidget):
             self._event_markers.append((ep_pt, ev))
             self._draw_event_shape(painter, ep_pt, ev, False)
 
+        self._draw_time_axis(painter, plot, start_ts, now_ts, span_x)
+
+    @staticmethod
+    def _draw_time_axis(
+        painter: QPainter,
+        plot: QRectF,
+        start_ts: float,
+        end_ts: float,
+        span_x: float,
+    ) -> None:
         painter.setPen(QColor(186, 204, 226, 158))
         painter.setFont(QFont("DM Sans", 8))
         start_label = datetime.fromtimestamp(start_ts).strftime("%H:%M")
         mid_label = datetime.fromtimestamp(start_ts + span_x / 2.0).strftime("%H:%M")
-        end_label = datetime.fromtimestamp(now_ts).strftime("%H:%M")
+        end_label = datetime.fromtimestamp(end_ts).strftime("%H:%M")
 
         painter.drawText(QRectF(plot.left(), plot.bottom() + 4, 44, 14), Qt.AlignmentFlag.AlignLeft, start_label)
         painter.drawText(QRectF(plot.center().x() - 22, plot.bottom() + 4, 44, 14), Qt.AlignmentFlag.AlignCenter, mid_label)
@@ -755,7 +878,7 @@ class GlucoseChartWidget(QWidget):
         cached_pix = self._ensure_static_cache()
         painter.drawPixmap(0, 0, cached_pix)
 
-        if self._waves and self._points:
+        if self._waves and self._points and self._end_epoch is None:
             if self._chart_mode == "step_bars" and self._bar_items:
                 last_pt = self._bar_items[-1][1]
             else:
@@ -796,15 +919,16 @@ class GlucoseChartWidget(QWidget):
             painter.setPen(QPen(QColor(248, 250, 252, 230), 1.25))
             painter.setBrush(QColor(255, 255, 255, 42))
             painter.drawPath(hi_path)
+            avg_s = format_glucose_value(avg_v, self._unit)
             if int(bucket["count"]) > 1:
                 t1 = datetime.fromtimestamp(int(bucket["start_epoch"])).strftime("%H:%M")
                 t2 = datetime.fromtimestamp(int(bucket["end_epoch"])).strftime("%H:%M")
-                lo_i = int(round(float(bucket["min_value"])))
-                hi_i = int(round(float(bucket["max_value"])))
-                tip_text = f"Ø {int(round(avg_v))} ({lo_i}–{hi_i}) · {t1}–{t2}"
+                lo_s = format_glucose_value(float(bucket["min_value"]), self._unit)
+                hi_s = format_glucose_value(float(bucket["max_value"]), self._unit)
+                tip_text = f"Ø {avg_s} ({lo_s}–{hi_s}) · {t1}–{t2}"
             else:
                 t_str = datetime.fromtimestamp(int(bucket["start_epoch"])).strftime("%H:%M")
-                tip_text = f"{int(round(avg_v))} mg/dL · {t_str}"
+                tip_text = f"{avg_s} {self._unit} · {t_str}"
             self._draw_tooltip(painter, rect, b_top, tip_text, h_color)
         elif self._hovered_point is not None:
             h_pt, h_r = self._hovered_point
@@ -817,7 +941,8 @@ class GlucoseChartWidget(QWidget):
             painter.setBrush(h_color)
             painter.drawEllipse(h_pt, 4.5, 4.5)
             t_str = datetime.fromtimestamp(int(h_r["epoch"])).strftime("%H:%M")
-            tip_text = f"{h_r['value']} mg/dL · {t_str}"
+            val_s = format_glucose_value(float(h_r["value"]), self._unit)
+            tip_text = f"{val_s} {self._unit} · {t_str}"
             self._draw_tooltip(painter, rect, h_pt, tip_text, h_color)
 
     @staticmethod

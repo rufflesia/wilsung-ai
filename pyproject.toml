@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "wirsung-ai"
-version = "0.4.1"
+version = "0.5.0"
 description = "Your AI-Powered Glucose Assistant & Desktop Widget — Compatible with Dexcom G7 / ONE+"
 readme = "README.md"
 license = { file = "LICENSE" }

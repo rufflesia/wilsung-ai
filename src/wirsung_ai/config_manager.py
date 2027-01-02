@@ -25,6 +25,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "expires_at": 0,
     },
     "language": "auto",
+    "glucose_unit": "mg/dL",
     "poll_interval_seconds": 60,
     "v3_poll_interval_seconds": 300,
     "backfill_minutes": 1440,

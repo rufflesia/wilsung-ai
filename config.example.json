@@ -22,5 +22,6 @@
   "history_file": "glucose_history.json",
   "events_file": "events_history.json",
   "db_file": "glucose_monitor.db",
-  "retention_days": 365
+  "retention_days": 365,
+  "glucose_unit": "mg/dL"
 }

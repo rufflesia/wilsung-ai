@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v0.4.1%20Widget%2B-FDBA12?style=for-the-badge&labelColor=0B172A" alt="Version v0.4.1 Widget+" />
+  <img src="https://img.shields.io/badge/version-v0.5.0%20Widget%2B-FDBA12?style=for-the-badge&labelColor=0B172A" alt="Version v0.5.0 Widget+" />
   <img src="https://img.shields.io/badge/license-GPL--3.0-182D4F?style=for-the-badge&labelColor=0B172A&logo=gnu&logoColor=FDBA12" alt="License GPL-3.0" />
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-182D4F?style=for-the-badge&labelColor=0B172A&logo=linux&logoColor=FDBA12" alt="Platform Windows and Linux" />
   <img src="https://img.shields.io/badge/encryption-AES--256--GCM-182D4F?style=for-the-badge&labelColor=0B172A" alt="Encryption AES-256-GCM" />
@@ -20,12 +20,12 @@
 
 ---
 
-## What's New in `v0.4.1` — *Widget+*
+## What's New in `v0.5.0` — *Widget+*
 
-- **Tapered Geometric Notch Pull Highlight (`build_free_edge_crescent_path`):** Replaced the uniform thick edge stroke with an analytical elliptical crescent clipped strictly inside the notch silhouette. As you pull inward, the free edge glows and thickens in gold while tapering smoothly to **zero width** along both curved corners — zero overflow and natural geometric conformity.
-- **Pop-Bounce Collapse & Invisibility Fix:** Fixed the undock spring animation bug where hiding the card inside a `SetFixedSize` layout collapsed the window and temporarily made the widget invisible. The bounce now locks the exact window dimensions, renders a crisp HiDPI `QPixmap` via `card.render()`, and scales smoothly around its center before seamlessly handing control back.
-- **Clean Classic Chart Dots & Line Clarity:** Restored crisp borderless glucose dots, clean single-pass line strokes, and the classic soft halo on the latest reading while keeping the layered glass chart background, subtle `125 mg/dL` & vertical time guides, clamped smooth curve, polished time-bucketed bars, and hover crosshair.
-- **Compact Reading Waves & Wirsung AI Brand:** Tighter outer (`5.2 px` / `6.8 px`) and chart pulse ripples with full **Wirsung AI** naming and automatic legacy key/archive migration.
+- **Instant Unit Switching (`mg/dL` ↔ `mmol/L`):** Switch units anytime from **Settings** or the **right-click / system tray menu**. Updates the hero readout, delta badge, vertical notch, live taskbar/tray icon, taskbar title, chart target axes (`180 / 70` ↔ `10.0 / 3.9`), tooltips, multi-period average drawer (`Σ`), and fingerstick BGM input automatically while keeping internal storage normalized.
+- **Historical Chart Panning & Live Snap-Back:** Scroll the mouse wheel over the chart, drag horizontally across the plot, or click the new **`‹` / `›`** navigation controls to browse older hours and past days directly from indexed SQLite history. A gold **`● Live`** pill appears whenever viewing past data so you can jump straight back to live readings in one click.
+- **Event Undo (`↺`) & Recent Logs (`24h`):** Added a **Recent Logs** list inside the event drawer with one-click delete (`×`) and an inline **`↺ Undo`** action that cleanly reverts both accidental new entries and accidental deletions across SQLite and encrypted JSON backups.
+- **Clean Undock Release (Bounce Removed):** Removed the undock pop-bounce overlay completely to eliminate the transient rectangular background artifact when popping out of a docked notch.
 
 ---
 
@@ -43,8 +43,8 @@ Drag Compact (Number-Only) Mode to the **top**, **left**, or **right** screen ed
 
 - **Brand-Cohesive Desktop Widget:** Deep navy glass interface (`#0B172A`) with sun-gold accents (`#FDBA12`), smooth top-right in-place morphing, collapsible **`Σ`** multi-period average glucose drawer (`3d · 1w · 1m · 3m · 1y` with `2 px` TIR/progress bars), smart `2.0s` activity-aware hover click-through ghost mode, adjustable opacity (`Ctrl + Mouse Wheel`), always-on-top pinning, and single-instance protection on Windows and Linux.
 - **Compact Perimeter Pulse Waves:** Subtle ripples radiate tightly outside the widget edge on new readings — including inward directional waves in **Notch Mode** — colored **Yellow** in target range (`70–180 mg/dL`) and **Red** out of range (`<70` or `>180 mg/dL`).
-- **Live Taskbar & System Tray Icon:** Multi-resolution auto-fitted badge displaying current glucose value and trend arrow (or stale `-- ?` warning after 15 minutes) with concise taskbar titles (`118 ↗ mg/dL`).
-- **Interactive Multi-Style Chart & Event Logging:** `1h / 3h / 6h / 12h / 24h` windows, 4 display styles (**Line + Dots**, **Smooth Area**, **Dots Only**, **Time-Bucketed Bars**), toggleable event markers (`Carbs`, `Insulin`, `Exercise`, `Health`, `BGM`) with active-filter indicator dot, built-in planner (`+3h` confirmation — disabled for fingerstick BGM), **Dexcom CLARITY CSV** import, and optional **Dexcom API v3 (`/events`)**.
+- **Live Taskbar & System Tray Icon:** Multi-resolution auto-fitted badge displaying current glucose value (`mg/dL` or `mmol/L`) and trend arrow (or stale `-- ?` warning after 15 minutes) with concise taskbar titles.
+- **Interactive Multi-Style Chart & Event Logging:** `1h / 3h / 6h / 12h / 24h` windows with historical panning, 4 display styles (**Line + Dots**, **Smooth Area**, **Dots Only**, **Time-Bucketed Bars**), toggleable event markers (`Carbs`, `Insulin`, `Exercise`, `Health`, `BGM`) with active-filter indicator dot, built-in planner (`+3h` confirmation — disabled for fingerstick BGM), recent log management with **Undo**, **Dexcom CLARITY CSV** import, and optional **Dexcom API v3 (`/events`)**.
 - **Security at Rest:** AES-256-GCM encryption for credentials, OAuth2 tokens, history archives, and SQLite notes, protected by Windows DPAPI on Windows and `0600` permissions on Linux.
 - **5 Languages Auto-Detected:** Turkish (`TR`), English (`EN`), German (`DE`), Spanish (`ES`), and French (`FR`).
 
@@ -67,20 +67,20 @@ Pre-built **Windows** and **Linux** installers are built automatically by **GitH
 
 ### Windows
 Download from [**GitHub Releases**](../../releases):
-- **`WirsungAI-v0.4.1-Windows-Installer.exe`** — Custom Wirsung AI GUI Installer & Uninstaller (`%LOCALAPPDATA%\WirsungAI`, no admin rights needed).
-- **`WirsungAI-v0.4.1-Windows-Setup.exe`** — Native Windows Inno Setup wizard.
-- **`WirsungAI-v0.4.1-Windows-Portable.zip`** — Standalone portable `.exe` bundle.
+- **`WirsungAI-v0.5.0-Windows-Installer.exe`** — Custom Wirsung AI GUI Installer & Uninstaller (`%LOCALAPPDATA%\WirsungAI`, no admin rights needed).
+- **`WirsungAI-v0.5.0-Windows-Setup.exe`** — Native Windows Inno Setup wizard.
+- **`WirsungAI-v0.5.0-Windows-Portable.zip`** — Standalone portable `.exe` bundle.
 
 ### Linux (Ubuntu / Debian & x86_64)
 - **Debian / Ubuntu (`.deb`):**
   ```bash
-  sudo apt install ./WirsungAI-v0.4.1-Linux-amd64.deb
+  sudo apt install ./WirsungAI-v0.5.0-Linux-amd64.deb
   wirsung-ai
   ```
 - **Universal Linux (`.tar.gz`):**
   ```bash
-  tar -xzf WirsungAI-v0.4.1-Linux-x86_64.tar.gz
-  cd wirsung-ai-v0.4.1-linux-x86_64
+  tar -xzf WirsungAI-v0.5.0-Linux-x86_64.tar.gz
+  cd wirsung-ai-v0.5.0-linux-x86_64
   ./install-linux.sh
   ```
 

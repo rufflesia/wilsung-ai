@@ -1,5 +1,5 @@
 import math
-from typing import Dict, Optional, Tuple
+from typing import Dict, Optional, Tuple, Union
 
 
 DOCK_SNAP_THRESHOLD = 18
@@ -157,27 +157,6 @@ def compute_elastic_notch_rect(
     return base_left, base_top, base_right, base_bottom
 
 
-def compute_pop_bounce_scale(progress: float) -> Tuple[float, float]:
-    t = max(0.0, min(1.0, float(progress)))
-
-    def smoothstep(u: float) -> float:
-        return u * u * (3.0 - 2.0 * u)
-
-    if t <= 0.42:
-        u = smoothstep(t / 0.42)
-        sx = 0.91 + (1.055 - 0.91) * u
-        sy = 0.89 + (1.045 - 0.89) * u
-        return round(sx, 4), round(sy, 4)
-    if t <= 0.76:
-        u = smoothstep((t - 0.42) / 0.34)
-        sx = 1.055 + (0.988 - 1.055) * u
-        sy = 1.045 + (0.992 - 1.045) * u
-        return round(sx, 4), round(sy, 4)
-    u = smoothstep((t - 0.76) / 0.24)
-    sx = 0.988 + (1.0 - 0.988) * u
-    sy = 0.992 + (1.0 - 0.992) * u
-    return round(sx, 4), round(sy, 4)
-
 
 def should_undock_from_edge(
     edge: str,
@@ -290,7 +269,7 @@ def compute_directional_wave_rect(
 
 
 def format_taskbar_title(
-    value: Optional[int],
+    value: Optional[Union[int, str]],
     arrow: str,
     stale: bool,
     unit_text: str,

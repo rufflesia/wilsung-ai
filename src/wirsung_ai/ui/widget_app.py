@@ -6,6 +6,7 @@ import os
 import secrets
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -59,6 +60,15 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from wirsung_ai.analytics import (
+    UNIT_MGDL,
+    UNIT_MMOL,
+    VALID_UNITS,
+    clamp_pan_offset_seconds,
+    format_glucose_delta,
+    format_glucose_value,
+    normalize_glucose_unit,
+)
 from wirsung_ai.branding import (
     APP_NAME,
     APP_TAGLINE,
@@ -102,7 +112,6 @@ from wirsung_ai.ui.notch_logic import (
     compute_elastic_notch_rect,
     compute_notch_dodge_target,
     compute_notch_flare,
-    compute_pop_bounce_scale,
     compute_pull_tension,
     compute_top_right_anchored_pos,
     detect_snap_edge,
@@ -867,6 +876,8 @@ class GlucoseWidget(QWidget):
         else:
             self._dock_edge = None
         self._hover_ghost_enabled: bool = bool(self._state.get("hover_ghost_enabled", True))
+        self._unit: str = normalize_glucose_unit(self.config_manager.data.get("glucose_unit", UNIT_MGDL))
+        self._chart_pan_offset_sec: int = 0
         self._show_averages: bool = bool(self._state.get("show_averages", False))
         self._range_hours: int = int(self._state.get("range_hours", 3))
         if self._range_hours not in (1, 3, 6, 12, 24):
@@ -910,11 +921,6 @@ class GlucoseWidget(QWidget):
         self._morph_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._morph_anim.valueChanged.connect(self._on_morph_tick)
         self._morph_anim.finished.connect(self._on_morph_finished)
-
-        self._pop_bounce_state: Optional[Dict[str, Any]] = None
-        self._pop_bounce_anim = QVariantAnimation(self)
-        self._pop_bounce_anim.valueChanged.connect(self._on_pop_bounce_tick)
-        self._pop_bounce_anim.finished.connect(self._on_pop_bounce_finished)
 
         self._compact_controls_revealed: bool = False
 
@@ -1065,75 +1071,6 @@ class GlucoseWidget(QWidget):
         self.outer_layout.activate()
         self.adjustSize()
 
-    def _restore_layout_after_bounce(self) -> None:
-        if self._morph_state is not None:
-            return
-        self.card.show()
-        self.setMinimumSize(0, 0)
-        self.setMaximumSize(16777215, 16777215)
-        self.outer_layout.setSizeConstraint(QLayout.SizeConstraint.SetFixedSize)
-        self.root_layout.activate()
-        self.outer_layout.activate()
-        self.adjustSize()
-
-    def _cancel_pop_bounce(self) -> None:
-        self._pop_bounce_anim.stop()
-        if self._pop_bounce_state is not None:
-            self._pop_bounce_state = None
-            self._restore_layout_after_bounce()
-            self.update()
-
-    def _start_pop_bounce(self) -> None:
-        self._cancel_pop_bounce()
-        if self._morph_state is not None:
-            return
-        self.card.show()
-        self.root_layout.activate()
-        self.outer_layout.activate()
-        self.adjustSize()
-
-        card_geom = self.card.geometry()
-        cw = int(card_geom.width())
-        ch = int(card_geom.height())
-        win_size = self.size()
-        if cw < 16 or ch < 16 or win_size.width() < 24 or win_size.height() < 24:
-            return
-
-        dpr = max(1.0, float(self.devicePixelRatioF()))
-        pill_pix = QPixmap(max(1, int(round(cw * dpr))), max(1, int(round(ch * dpr))))
-        pill_pix.setDevicePixelRatio(dpr)
-        pill_pix.fill(Qt.GlobalColor.transparent)
-        self.card.render(pill_pix)
-        if pill_pix.isNull():
-            return
-
-        self._pop_bounce_state = {
-            "pix": pill_pix,
-            "rect": QRectF(card_geom),
-            "progress": 0.0,
-        }
-        self.outer_layout.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
-        self.setFixedSize(win_size)
-        self.card.hide()
-        self._pop_bounce_anim.stop()
-        self._pop_bounce_anim.setDuration(230)
-        self._pop_bounce_anim.setStartValue(0.0)
-        self._pop_bounce_anim.setEndValue(1.0)
-        self._pop_bounce_anim.start()
-        self.update()
-
-    def _on_pop_bounce_tick(self, value: Any) -> None:
-        if self._pop_bounce_state is not None:
-            self._pop_bounce_state["progress"] = float(value)
-            self.update()
-
-    def _on_pop_bounce_finished(self) -> None:
-        if self._pop_bounce_state is not None:
-            self._pop_bounce_state = None
-            self._restore_layout_after_bounce()
-            self._invalidate_shadow_cache()
-            self.update()
-
     def _current_screen(self, ref_point: Optional[QPoint] = None):
         if ref_point is not None:
             scr = QApplication.screenAt(ref_point)
@@ -1283,6 +1220,39 @@ class GlucoseWidget(QWidget):
             QPushButton.miniBtn:hover {
                 background-color: rgba(253, 186, 18, 42);
                 color: #FDBA12;
+            }
+            QPushButton.navBtn {
+                background-color: rgba(255, 255, 255, 10);
+                color: #CBD5E1;
+                border: none;
+                border-radius: 9px;
+                font-size: 11px;
+                font-weight: 700;
+                min-width: 20px;
+                max-width: 20px;
+                min-height: 18px;
+                max-height: 18px;
+            }
+            QPushButton.navBtn:hover {
+                background-color: rgba(253, 186, 18, 36);
+                color: #FDBA12;
+            }
+            QPushButton.navBtn:disabled {
+                color: rgba(125, 145, 173, 80);
+                background-color: rgba(255, 255, 255, 4);
+            }
+            QPushButton.livePillBtn {
+                background-color: rgba(253, 186, 18, 28);
+                color: #FDBA12;
+                border: 1px solid rgba(253, 186, 18, 105);
+                border-radius: 9px;
+                padding: 1px 8px;
+                font-size: 9px;
+                font-weight: 700;
+            }
+            QPushButton.livePillBtn:hover {
+                background-color: #FDBA12;
+                color: #0B172A;
             }
             QFrame#avgStatsBar {
                 background-color: rgba(8, 18, 34, 185);
@@ -1479,9 +1449,47 @@ class GlucoseWidget(QWidget):
         self.root_layout.addWidget(self.hero_container)
 
         self.chart = GlucoseChartWidget(self.i18n)
+        self.chart.set_unit(self._unit)
         self.chart.set_chart_mode(self._chart_mode)
         self.chart.set_filters(self._event_filters)
+        self.chart.pan_requested.connect(self._pan_chart_by)
         self.root_layout.addWidget(self.chart)
+
+        self.chart_nav_widget = QWidget()
+        nav_row = QHBoxLayout(self.chart_nav_widget)
+        nav_row.setContentsMargins(2, 0, 2, 0)
+        nav_row.setSpacing(6)
+
+        self.pan_prev_btn = QPushButton("‹")
+        self.pan_prev_btn.setProperty("class", "navBtn")
+        self.pan_prev_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.pan_prev_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.pan_prev_btn.clicked.connect(self._on_pan_prev_clicked)
+        nav_row.addWidget(self.pan_prev_btn)
+
+        self.pan_range_lbl = QLabel("")
+        self.pan_range_lbl.setStyleSheet("font-size: 9px; font-weight: 600; color: #94A8C4;")
+        nav_row.addWidget(self.pan_range_lbl)
+
+        self.pan_next_btn = QPushButton("›")
+        self.pan_next_btn.setProperty("class", "navBtn")
+        self.pan_next_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.pan_next_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.pan_next_btn.setEnabled(False)
+        self.pan_next_btn.clicked.connect(self._on_pan_next_clicked)
+        nav_row.addWidget(self.pan_next_btn)
+
+        nav_row.addStretch()
+
+        self.pan_live_btn = QPushButton()
+        self.pan_live_btn.setProperty("class", "livePillBtn")
+        self.pan_live_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.pan_live_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.pan_live_btn.clicked.connect(self._reset_chart_to_live)
+        self.pan_live_btn.hide()
+        nav_row.addWidget(self.pan_live_btn)
+
+        self.root_layout.addWidget(self.chart_nav_widget)
 
         self.avg_stats_frame = QFrame()
         self.avg_stats_frame.setObjectName("avgStatsBar")
@@ -1548,6 +1556,7 @@ class GlucoseWidget(QWidget):
         self.root_layout.addWidget(self.filter_drawer)
 
         self.input_panel = EventInputPanel(self.service.storage, self.i18n)
+        self.input_panel.set_unit(self._unit)
         self.input_panel.events_changed.connect(self._on_local_events_changed)
         self.input_panel.layout_resized.connect(self._on_input_panel_resized)
         self.input_drawer = SmoothDrawer(self.input_panel, duration_ms=220)
@@ -1652,7 +1661,9 @@ class GlucoseWidget(QWidget):
                 cnt = int(item.get("count", 0))
                 gmi = item.get("gmi_pct")
                 val_color = get_glucose_color(avg_int, stale=False)
-                pill.lbl_value.setText(str(avg_int))
+                pill_text = format_glucose_value(avg_mgdl, self._unit, precision_mgdl=0)
+                tip_avg = format_glucose_value(avg_mgdl, self._unit, precision_mgdl=1)
+                pill.lbl_value.setText(pill_text)
                 pill.lbl_value.setStyleSheet(f"color: {val_color.name()}; font-weight: 700;")
                 bar_col = QColor("#FDBA12")
                 if tir < 50.0:
@@ -1661,9 +1672,9 @@ class GlucoseWidget(QWidget):
                     bar_col = QColor("#FF9F0A")
                 pill.set_bar(tir / 100.0, bar_col)
                 if gmi is not None:
-                    tip = t("avg_tip_ready_gmi", period=period_name, avg=avg_mgdl, gmi=gmi, tir=tir, n=cnt)
+                    tip = t("avg_tip_ready_gmi", period=period_name, avg=tip_avg, unit=self._unit, gmi=gmi, tir=tir, n=cnt)
                 else:
-                    tip = t("avg_tip_ready", period=period_name, avg=avg_mgdl, tir=tir, n=cnt)
+                    tip = t("avg_tip_ready", period=period_name, avg=tip_avg, unit=self._unit, tir=tir, n=cnt)
                 pill.setToolTip(tip)
             else:
                 pill.lbl_value.setText("—")
@@ -1783,29 +1794,12 @@ class GlucoseWidget(QWidget):
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawPath(card_path)
 
-    def _paint_pop_bounce_frame(self, painter: QPainter, state: Dict[str, Any]) -> None:
-        pix: QPixmap = state["pix"]
-        rect: QRectF = state["rect"]
-        sx, sy = compute_pop_bounce_scale(float(state["progress"]))
-        cx = rect.center().x()
-        cy = rect.center().y()
-        painter.save()
-        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-        painter.translate(cx, cy)
-        painter.scale(sx, sy)
-        painter.drawPixmap(QPointF(-rect.width() / 2.0, -rect.height() / 2.0), pix)
-        painter.restore()
-
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
         if self._morph_state is not None:
             self._paint_morph_frame(painter, self._morph_state)
-            return
-
-        if self._pop_bounce_state is not None:
-            self._paint_pop_bounce_frame(painter, self._pop_bounce_state)
             return
 
         card_rect = self.card.visual_rect_in_parent()
@@ -1932,6 +1926,7 @@ class GlucoseWidget(QWidget):
         if self._compact_mode:
             self.header_widget.hide()
             self.chart.hide()
+            self.chart_nav_widget.hide()
             self.avg_drawer.set_expanded(False, animated=False)
             self.filter_drawer.set_expanded(False, animated=False)
             self.input_drawer.set_expanded(False, animated=False)
@@ -1991,6 +1986,7 @@ class GlucoseWidget(QWidget):
             self.hero_container.show()
             self.header_widget.show()
             self.chart.show()
+            self.chart_nav_widget.show()
             self.avg_drawer.set_expanded(self._show_averages, animated=False)
             self.filter_drawer.set_expanded(self._show_filters, animated=False)
             self.input_drawer.set_expanded(self._show_input_drawer, animated=False)
@@ -2039,6 +2035,7 @@ class GlucoseWidget(QWidget):
         value: Optional[int],
         arrow: str = "",
         stale: bool = False,
+        unit: str = UNIT_MGDL,
     ) -> QIcon:
         base = 128
         pix = QPixmap(base, base)
@@ -2077,7 +2074,7 @@ class GlucoseWidget(QWidget):
         else:
             val_text = "--"
             if value is not None:
-                val_text = str(value)
+                val_text = format_glucose_value(float(value), unit)
             clean_arrow = arrow.strip()
             if clean_arrow:
                 val_f = self._fit_font_size(val_text, "Segoe UI", QFont.Weight.ExtraBold, 46, 104, 62)
@@ -2107,7 +2104,7 @@ class GlucoseWidget(QWidget):
         return icon
 
     def _apply_live_icons(self, value: Optional[int], arrow: str, stale: bool) -> None:
-        signature = (value, arrow, stale)
+        signature = (value, arrow, stale, self._unit)
         if signature == self._last_icon_signature:
             return
         self._last_icon_signature = signature
@@ -2115,9 +2112,9 @@ class GlucoseWidget(QWidget):
         if value is None and not stale:
             live_icon = build_crisp_window_icon(ASSETS_DIR)
             if live_icon.isNull():
-                live_icon = self._create_dynamic_icon(None, "", stale=False)
+                live_icon = self._create_dynamic_icon(None, "", stale=False, unit=self._unit)
         else:
-            live_icon = self._create_dynamic_icon(value, arrow, stale=stale)
+            live_icon = self._create_dynamic_icon(value, arrow, stale=stale, unit=self._unit)
         self.setWindowIcon(live_icon)
         app = QApplication.instance()
         if app is not None:
@@ -2241,6 +2238,14 @@ class GlucoseWidget(QWidget):
             act_op.triggered.connect(lambda checked=False, val=op: self._set_opacity(val))
             op_menu.addAction(act_op)
 
+        unit_menu = menu.addMenu(t("menu_unit", unit=self._unit))
+        for u_code in VALID_UNITS:
+            act_u = QAction(u_code, self)
+            act_u.setCheckable(True)
+            act_u.setChecked(self._unit == u_code)
+            act_u.triggered.connect(lambda checked=False, uc=u_code: self._set_glucose_unit(uc))
+            unit_menu.addAction(act_u)
+
         lang_menu = menu.addMenu(t("menu_language"))
         for lang_item in self.i18n.available_languages():
             code = lang_item["code"]
@@ -2341,6 +2346,76 @@ class GlucoseWidget(QWidget):
         self.config_manager.save()
         self.i18n.set_language(lang_code)
 
+    def _set_glucose_unit(self, unit_code: str) -> None:
+        resolved = normalize_glucose_unit(unit_code)
+        if resolved == self._unit:
+            return
+        self._unit = resolved
+        self.config_manager.data["glucose_unit"] = resolved
+        self.config_manager.save()
+        self.chart.set_unit(resolved)
+        self.input_panel.set_unit(resolved)
+        self._update_average_stats_ui(self._latest_payload.get("averages", []))
+        self._last_visual_signature = None
+        self._last_icon_signature = None
+        self._refresh_visual_state()
+        self._refresh_tray_menu()
+
+    def _on_pan_prev_clicked(self) -> None:
+        step = max(1800, (self._range_hours * 3600) // 2)
+        self._pan_chart_by(-step)
+
+    def _on_pan_next_clicked(self) -> None:
+        step = max(1800, (self._range_hours * 3600) // 2)
+        self._pan_chart_by(step)
+
+    def _reset_chart_to_live(self) -> None:
+        self._ghost_guard.record_interaction(time.monotonic())
+        if self._chart_pan_offset_sec != 0:
+            self._chart_pan_offset_sec = 0
+            self._refresh_chart_window()
+
+    def _pan_chart_by(self, delta_seconds: int) -> None:
+        self._ghost_guard.record_interaction(time.monotonic())
+        now_ep = int(time.time())
+        oldest_ep = self.service.storage.get_oldest_reading_epoch()
+        candidate = self._chart_pan_offset_sec + int(delta_seconds)
+        clamped = clamp_pan_offset_seconds(candidate, self._range_hours, now_ep, oldest_ep)
+        if clamped != self._chart_pan_offset_sec:
+            self._chart_pan_offset_sec = clamped
+            self._refresh_chart_window()
+
+    def _refresh_chart_window(self) -> None:
+        t = self.i18n.t
+        if self._chart_pan_offset_sec >= 0:
+            self._chart_pan_offset_sec = 0
+            recent_24h = self._latest_payload.get("recent_24h", [])
+            events_24h = self._latest_payload.get("events_24h", [])
+            self.chart.set_data(recent_24h, events_24h, self._range_hours, end_epoch=None)
+            self.pan_next_btn.setEnabled(False)
+            self.pan_live_btn.hide()
+            self.pan_range_lbl.setText(f"● {t('chart_live_status')}")
+            self.pan_range_lbl.setStyleSheet("font-size: 9px; font-weight: 600; color: #94A8C4;")
+            return
+
+        now_ep = int(time.time())
+        end_ep = now_ep + self._chart_pan_offset_sec
+        start_ep = end_ep - self._range_hours * 3600
+        hist_readings = self.service.storage.get_readings_range(start_ep, end_ep)
+        hist_events = self.service.storage.get_events_range(start_ep, end_ep)
+        self.chart.set_data(hist_readings, hist_events, self._range_hours, end_epoch=end_ep)
+        self.pan_next_btn.setEnabled(True)
+        self.pan_live_btn.show()
+
+        dt_s = datetime.fromtimestamp(start_ep)
+        dt_e = datetime.fromtimestamp(end_ep)
+        if dt_s.date() == dt_e.date():
+            span_txt = f"{dt_e.strftime('%d.%m')} · {dt_s.strftime('%H:%M')}–{dt_e.strftime('%H:%M')}"
+        else:
+            span_txt = f"{dt_s.strftime('%d.%m %H:%M')} – {dt_e.strftime('%d.%m %H:%M')}"
+        self.pan_range_lbl.setText(span_txt)
+        self.pan_range_lbl.setStyleSheet("font-size: 9px; font-weight: 700; color: #38BDF8;")
+
     def _on_language_updated(self, lang_code: str) -> None:
         self.retranslate_ui()
 
@@ -2358,6 +2433,10 @@ class GlucoseWidget(QWidget):
         self.compact_min_btn.setToolTip(t("tip_minimize"))
         self.close_btn.setToolTip(t("tip_close"))
         self.avg_header_lbl.setText(t("avg_header"))
+        self.pan_prev_btn.setToolTip(t("tip_pan_prev"))
+        self.pan_next_btn.setToolTip(t("tip_pan_next"))
+        self.pan_live_btn.setToolTip(t("tip_pan_live"))
+        self.pan_live_btn.setText(f"● {t('chart_live_btn')}")
 
         self._filter_buttons["carb"].setText(f"◆ {t('filter_carbs')}")
         self._filter_buttons["insulin"].setText(f"▼ {t('filter_insulin')}")
@@ -2381,6 +2460,7 @@ class GlucoseWidget(QWidget):
         self._update_average_stats_ui(self._latest_payload.get("averages", []))
         self._last_visual_signature = None
         self._refresh_visual_state()
+        self._refresh_chart_window()
         self._refresh_tray_menu()
         self.chart.invalidate_language_cache()
 
@@ -2404,9 +2484,10 @@ class GlucoseWidget(QWidget):
                 elif int(payload.get("new_count", 0)) > 0:
                     should_pulse = True
 
-        self.chart.set_data(recent_24h, events_24h, self._range_hours)
+        self._refresh_chart_window()
         self._update_average_stats_ui(averages)
         self.input_panel.refresh_pending_plans()
+        self.input_panel.refresh_recent_logs()
 
         last_sync = payload.get("last_sync")
         if last_sync:
@@ -2478,16 +2559,15 @@ class GlucoseWidget(QWidget):
         age_min = max(0, int(time.time()) - int(latest["epoch"])) // 60
         is_stale = age_min >= STALE_MINUTES
 
+        unit_lbl = self._unit
+        val_display = format_glucose_value(float(val), self._unit)
         delta_text = ""
         if not is_stale and len(recent_24h) >= 2:
             prev = recent_24h[-2]
             gap_sec = int(latest["epoch"]) - int(prev["epoch"])
             if 0 < gap_sec <= 1200:
                 diff = val - int(prev["value"])
-                sign = ""
-                if diff > 0:
-                    sign = "+"
-                delta_text = f"{sign}{diff}"
+                delta_text = format_glucose_delta(float(diff), self._unit)
 
         vis_sig = (
             val,
@@ -2498,6 +2578,7 @@ class GlucoseWidget(QWidget):
             delta_text,
             self._has_error,
             self.i18n.language,
+            self._unit,
             self._compact_mode,
             self._dock_edge,
             self._compact_font_size,
@@ -2523,7 +2604,7 @@ class GlucoseWidget(QWidget):
         hex_c = color.name()
         self.card.set_ambient_color(color)
 
-        self.value_label.setText(str(val))
+        self.value_label.setText(val_display)
         self.value_label.setStyleSheet(f"color: {hex_c};")
         shown_arrow = ""
         if not self._is_stale:
@@ -2548,16 +2629,16 @@ class GlucoseWidget(QWidget):
                 dot_hex = "#7D91AD"
             self._set_dot_color(dot_hex)
             self._apply_live_icons(val, arrow, stale=True)
-            self.setWindowTitle(format_taskbar_title(val, arrow, True, t("unit_mgdl"), APP_NAME))
-            stale_tip = f"{t('stale_banner', age=age_text)} — {val} mg/dL"
+            self.setWindowTitle(format_taskbar_title(val_display, arrow, True, unit_lbl, APP_NAME))
+            stale_tip = f"{t('stale_banner', age=age_text)} — {val_display} {unit_lbl}"
             self.tray.setToolTip(stale_tip)
             self.card.setToolTip(stale_tip)
         else:
             self.age_label.setText(age_text)
             if trend_tr:
-                self.sub_label.setText(f"{t('unit_mgdl')} · {trend_tr}")
+                self.sub_label.setText(f"{unit_lbl} · {trend_tr}")
             else:
-                self.sub_label.setText(t("unit_mgdl"))
+                self.sub_label.setText(unit_lbl)
             self.sub_label.setStyleSheet("color: #B0C0D6;")
 
             if self._has_error:
@@ -2571,13 +2652,13 @@ class GlucoseWidget(QWidget):
             self._set_dot_color(dot_hex)
 
             self._apply_live_icons(val, arrow, stale=False)
-            self.setWindowTitle(format_taskbar_title(val, arrow, False, t("unit_mgdl"), APP_NAME))
-            fresh_tip = f"{APP_NAME}: {val} mg/dL {arrow} ({trend_tr}) · {age_text}"
+            self.setWindowTitle(format_taskbar_title(val_display, arrow, False, unit_lbl, APP_NAME))
+            fresh_tip = f"{APP_NAME}: {val_display} {unit_lbl} {arrow} ({trend_tr}) · {age_text}"
             self.tray.setToolTip(fresh_tip)
             self.card.setToolTip(fresh_tip)
 
         self.vertical_notch.set_content(
-            str(val),
+            val_display,
             shown_arrow,
             color,
             QColor(dot_hex),
@@ -2586,7 +2667,7 @@ class GlucoseWidget(QWidget):
             self._dock_edge or "right",
         )
 
-        if self._compact_mode and not self._dragging and self._morph_state is None and self._pop_bounce_state is None:
+        if self._compact_mode and not self._dragging and self._morph_state is None:
             self.adjustSize()
             if self._dock_edge is not None:
                 self._clamp_window_to_screen(self.x(), self.y())
@@ -2596,13 +2677,12 @@ class GlucoseWidget(QWidget):
         averages = self.service.storage.get_average_glucose_stats()
         self._latest_payload["events_24h"] = events_24h
         self._latest_payload["averages"] = averages
-        self.chart.set_data(self._latest_payload.get("recent_24h", []), events_24h, self._range_hours)
+        self._refresh_chart_window()
         self._update_average_stats_ui(averages)
         self.input_drawer.refresh_expanded_height()
 
     def _toggle_input_drawer(self) -> None:
         self._cancel_transient_hover_states()
-        self._cancel_pop_bounce()
         self._ghost_guard.record_interaction(time.monotonic())
         self._show_input_drawer = not self._show_input_drawer
         if self._show_input_drawer and self._compact_mode:
@@ -2615,6 +2695,7 @@ class GlucoseWidget(QWidget):
         self.add_event_btn.style().polish(self.add_event_btn)
         if self._show_input_drawer:
             self.input_panel.refresh_pending_plans()
+            self.input_panel.refresh_recent_logs()
         self.input_drawer.set_expanded(self._show_input_drawer, animated=True)
 
     def _open_input_drawer(self) -> None:
@@ -2680,6 +2761,11 @@ class GlucoseWidget(QWidget):
             parent=self,
         )
         if dlg.exec():
+            new_unit = normalize_glucose_unit(self.config_manager.data.get("glucose_unit", UNIT_MGDL))
+            self._unit = new_unit
+            self.chart.set_unit(new_unit)
+            self.input_panel.set_unit(new_unit)
+            self._last_icon_signature = None
             self.service.reload_config()
             self.retranslate_ui()
         elif dlg.events_imported or dlg.account_changed:
@@ -2694,7 +2780,6 @@ class GlucoseWidget(QWidget):
         self._save_state()
 
     def _set_compact_font_size(self, size: int) -> None:
-        self._cancel_pop_bounce()
         self._compact_font_size = max(12, min(40, int(size)))
         if not self._compact_mode:
             self._compact_mode = True
@@ -2714,11 +2799,15 @@ class GlucoseWidget(QWidget):
         if not target_btn.isChecked():
             target_btn.setChecked(True)
         self.range_track.update()
-        self.chart.set_data(
-            self._latest_payload.get("recent_24h", []),
-            self._latest_payload.get("events_24h", []),
-            hours,
-        )
+        if self._chart_pan_offset_sec < 0:
+            oldest_ep = self.service.storage.get_oldest_reading_epoch()
+            self._chart_pan_offset_sec = clamp_pan_offset_seconds(
+                self._chart_pan_offset_sec,
+                hours,
+                int(time.time()),
+                oldest_ep,
+            )
+        self._refresh_chart_window()
         self._save_state()
 
     def _on_manual_refresh(self) -> None:
@@ -2748,7 +2837,6 @@ class GlucoseWidget(QWidget):
 
     def _undock_to_floating(self) -> None:
         self._cancel_transient_hover_states()
-        self._cancel_pop_bounce()
         if self._dock_edge is None:
             return
         screen = self._current_screen()
@@ -2760,7 +2848,6 @@ class GlucoseWidget(QWidget):
             cx = clamp_int(start_pt.x(), geo.left() + 34, geo.left() + geo.width() - self.width() - 34)
             cy = clamp_int(start_pt.y(), geo.top() + 34, geo.top() + geo.height() - self.height() - 34)
             self.move(cx, cy)
-        self._start_pop_bounce()
         self._refresh_tray_menu()
         self._save_state()
 
@@ -2794,7 +2881,6 @@ class GlucoseWidget(QWidget):
 
     def _toggle_compact_mode(self) -> None:
         self._cancel_transient_hover_states()
-        self._cancel_pop_bounce()
         self._end_drag_if_active()
         self._ghost_guard.record_interaction(time.monotonic())
         if self._transition_busy or self._morph_state is not None:
@@ -2882,7 +2968,6 @@ class GlucoseWidget(QWidget):
 
     def _minimize_to_taskbar(self) -> None:
         self._cancel_transient_hover_states()
-        self._cancel_pop_bounce()
         self._end_drag_if_active()
         self.showMinimized()
 
@@ -2912,7 +2997,6 @@ class GlucoseWidget(QWidget):
 
     def _quit_app(self) -> None:
         self._cancel_transient_hover_states()
-        self._cancel_pop_bounce()
         self._end_drag_if_active()
         self._save_state()
         self.service.stop()
@@ -3124,7 +3208,7 @@ class GlucoseWidget(QWidget):
             and self._dock_edge is None
             and not self._dragging
             and self._morph_state is None
-            and self._pop_bounce_state is None
+           
         ):
             self._set_compact_controls_revealed(True, animated=True)
         self._schedule_hover_timer()
@@ -3137,7 +3221,6 @@ class GlucoseWidget(QWidget):
         super().leaveEvent(event)
 
     def hideEvent(self, event) -> None:
-        self._cancel_pop_bounce()
         self._end_drag_if_active()
         super().hideEvent(event)
 
@@ -3167,7 +3250,6 @@ class GlucoseWidget(QWidget):
     def mouseDoubleClickEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             self._hover_dwell_timer.stop()
-            self._cancel_pop_bounce()
             self._end_drag_if_active()
             self._toggle_compact_mode()
             event.accept()
@@ -3223,7 +3305,6 @@ class GlucoseWidget(QWidget):
                 self._drag_offset = QPoint(self.width() // 2, self.height() // 2)
                 self.move(global_pt - self._drag_offset)
                 self._pending_menu_refresh = True
-                self._start_pop_bounce()
             else:
                 tension = compute_pull_tension(
                     self._dock_edge,
@@ -3254,10 +3335,7 @@ class GlucoseWidget(QWidget):
 
         new_pos = global_pt - self._drag_offset
         if self._compact_mode:
-            if self._pop_bounce_state is not None:
-                cg = self._pop_bounce_state["rect"]
-            else:
-                cg = self.card.visual_rect_in_parent()
+            cg = self.card.visual_rect_in_parent()
             c_left = int(round(new_pos.x() + cg.left()))
             c_top = int(round(new_pos.y() + cg.top()))
             c_right = int(round(c_left + cg.width()))
@@ -3276,7 +3354,6 @@ class GlucoseWidget(QWidget):
                 self._just_undocked_edge = None
 
             if snap_edge is not None and snap_edge != self._just_undocked_edge:
-                self._cancel_pop_bounce()
                 self._dock_edge = snap_edge
                 self._apply_mode_layout()
                 nx, ny = compute_docked_position(

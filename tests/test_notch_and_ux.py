@@ -6,7 +6,6 @@ from wirsung_ai.ui.notch_logic import (
     HOVER_GHOST_DELAY_MS,
     INTERACTION_COOLDOWN_SEC,
     SmartGhostGuard,
-    compute_pop_bounce_scale,
     compute_pull_tension,
     compute_top_right_anchored_pos,
     compute_directional_wave_rect,
@@ -269,17 +268,9 @@ class TestNotchAndUx(unittest.TestCase):
         self.assertGreater(lt, 20.0)
         self.assertLess(lb, 160.0)
 
-    def test_pop_bounce_scale_shrinks_expands_and_settles(self) -> None:
-        sx0, sy0 = compute_pop_bounce_scale(0.0)
-        self.assertLess(sx0, 0.95)
-        self.assertLess(sy0, 0.95)
-
-        sxp, syp = compute_pop_bounce_scale(0.42)
-        self.assertGreater(sxp, 1.03)
-        self.assertGreater(syp, 1.03)
-
-        sx1, sy1 = compute_pop_bounce_scale(1.0)
-        self.assertEqual((sx1, sy1), (1.0, 1.0))
+    def test_taskbar_title_supports_mmol_string_values(self) -> None:
+        mmol_title = format_taskbar_title("6.5", "↗", False, "mmol/L", "Wirsung AI")
+        self.assertEqual(mmol_title, "6.5 ↗ mmol/L")
 
 
 if __name__ == "__main__":

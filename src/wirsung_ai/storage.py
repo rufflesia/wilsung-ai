@@ -1043,3 +1043,136 @@ class GlucoseStorage(AtomicJsonStore):
             if tail_diff > max_gap_sec:
                 max_gap_sec = tail_diff
         return max(0, int(max_gap_sec // 60))
+
+    def delete_event(self, event_id: str) -> Optional[Dict[str, Any]]:
+        if not event_id:
+            return None
+        with self._lock:
+            with self._db_session() as conn:
+                row = conn.execute("SELECT * FROM events WHERE id = ?", (str(event_id),)).fetchone()
+                if row is None:
+                    return None
+                deleted = self._hydrate_event_row(row)
+                conn.execute("DELETE FROM events WHERE id = ?", (str(event_id),))
+            self._sync_events_json()
+            return deleted
+
+    def restore_event(self, record: Dict[str, Any]) -> bool:
+        if not record or not record.get("id"):
+            return False
+        now_epoch = int(time.time())
+        enc_note = self._encrypt_note(str(record.get("note", "")))
+        with self._lock:
+            with self._db_session() as conn:
+                conn.execute(
+                    '''
+                    INSERT OR REPLACE INTO events (
+                        id, external_id, event_type, subtype, value, unit,
+                        duration_min, intensity, event_epoch, created_epoch,
+                        updated_epoch, status, confirm_deadline_epoch, source, note
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ''',
+                    (
+                        str(record["id"]),
+                        str(record.get("external_id", "")),
+                        str(record.get("event_type", "health")),
+                        str(record.get("subtype", "")),
+                        float(record.get("value", 0.0)),
+                        str(record.get("unit", "")),
+                        float(record.get("duration_min", 0.0)),
+                        str(record.get("intensity", "medium")),
+                        int(record.get("event_epoch", now_epoch)),
+                        int(record.get("created_epoch", now_epoch)),
+                        now_epoch,
+                        str(record.get("status", "CONFIRMED")),
+                        record.get("confirm_deadline_epoch"),
+                        str(record.get("source", "manual")),
+                        enc_note,
+                    ),
+                )
+            self._sync_events_json()
+            return True
+
+    def get_recent_manual_events(self, hours: int = 24, limit: int = 6) -> List[Dict[str, Any]]:
+        self.refresh_plan_statuses()
+        cutoff = int(time.time()) - int(max(1, hours)) * 3600
+        with self._lock:
+            with self._db_session() as conn:
+                rows = conn.execute(
+                    '''
+                    SELECT * FROM events
+                    WHERE source = 'manual'
+                      AND status IN ('CONFIRMED', 'PLANNED', 'AWAITING_CONFIRMATION')
+                      AND created_epoch >= ?
+                    ORDER BY created_epoch DESC
+                    LIMIT ?
+                    ''',
+                    (cutoff, int(max(1, limit))),
+                ).fetchall()
+                return [self._hydrate_event_row(r) for r in rows]
+
+    def get_readings_range(
+        self,
+        start_epoch: int,
+        end_epoch: int,
+        max_points: int = MAX_QUERY_READINGS,
+    ) -> List[Dict[str, Any]]:
+        with self._lock:
+            with self._db_session() as conn:
+                rows = conn.execute(
+                    '''
+                    SELECT epoch, date_key, timestamp, value, mmol_l, trend,
+                           trend_description, trend_arrow, source
+                    FROM readings
+                    WHERE epoch >= ? AND epoch <= ?
+                    ORDER BY epoch ASC
+                    LIMIT ?
+                    ''',
+                    (int(start_epoch), int(end_epoch), int(max_points)),
+                ).fetchall()
+        results: List[Dict[str, Any]] = []
+        for r in rows:
+            results.append(
+                {
+                    "epoch": int(r["epoch"]),
+                    "date": str(r["date_key"]),
+                    "timestamp": str(r["timestamp"]),
+                    "value": int(r["value"]),
+                    "mmol_l": float(r["mmol_l"]),
+                    "trend": int(r["trend"]),
+                    "trend_description": str(r["trend_description"]),
+                    "trend_arrow": str(r["trend_arrow"]),
+                    "source": str(r["source"]),
+                }
+            )
+        return results
+
+    def get_events_range(
+        self,
+        start_epoch: int,
+        end_epoch: int,
+        max_events: int = MAX_QUERY_EVENTS,
+    ) -> List[Dict[str, Any]]:
+        self.refresh_plan_statuses()
+        with self._lock:
+            with self._db_session() as conn:
+                rows = conn.execute(
+                    '''
+                    SELECT * FROM events
+                    WHERE event_epoch >= ? AND event_epoch <= ?
+                      AND status IN ('CONFIRMED', 'PLANNED', 'AWAITING_CONFIRMATION')
+                    ORDER BY event_epoch ASC
+                    LIMIT ?
+                    ''',
+                    (int(start_epoch), int(end_epoch), int(max_events)),
+                ).fetchall()
+                return [self._hydrate_event_row(r) for r in rows]
+
+    def get_oldest_reading_epoch(self) -> Optional[int]:
+        with self._lock:
+            with self._db_session() as conn:
+                row = conn.execute("SELECT MIN(epoch) AS min_ep FROM readings").fetchone()
+        if row is not None and row["min_ep"] is not None:
+            return int(row["min_ep"])
+        return None

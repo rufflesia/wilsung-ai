@@ -23,6 +23,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from wirsung_ai.analytics import UNIT_MGDL, UNIT_MMOL, VALID_UNITS, normalize_glucose_unit
 from wirsung_ai.config_manager import ConfigManager
 from wirsung_ai.dexcom_v3_client import DexcomV3Client
 from wirsung_ai.i18n import I18nManager
@@ -65,7 +66,9 @@ class SettingsDialog(QDialog):
         self._selected_poll = int(config_manager.data.get("poll_interval_seconds", 60))
         if self._selected_poll not in (30, 60, 120, 300):
             self._selected_poll = 60
+        self._selected_unit = normalize_glucose_unit(config_manager.data.get("glucose_unit", UNIT_MGDL))
         self._poll_buttons: Dict[int, QPushButton] = {}
+        self._unit_buttons: Dict[str, QPushButton] = {}
         self.events_imported = False
         self.account_changed = False
         self._closed_event = threading.Event()
@@ -226,6 +229,28 @@ class SettingsDialog(QDialog):
         self.lang_combo.currentIndexChanged.connect(self._on_lang_changed)
         lang_row.addWidget(self.lang_combo)
         gen_lay.addLayout(lang_row)
+
+        unit_row = QHBoxLayout()
+        unit_row.setSpacing(6)
+        self.lbl_unit = QLabel()
+        self.lbl_unit.setStyleSheet("color: #B0C0D6; font-size: 12px;")
+        unit_row.addWidget(self.lbl_unit)
+        unit_row.addStretch()
+        self._unit_group = QButtonGroup(self)
+        self._unit_group.setExclusive(True)
+        for u_code in VALID_UNITS:
+            ubtn = QPushButton(u_code)
+            ubtn.setProperty("class", "segBtn")
+            ubtn.setCheckable(True)
+            ubtn.setAutoDefault(False)
+            ubtn.setDefault(False)
+            ubtn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            ubtn.setCursor(Qt.CursorShape.PointingHandCursor)
+            ubtn.clicked.connect(lambda checked=False, uc=u_code: self._select_unit(uc))
+            self._unit_group.addButton(ubtn)
+            self._unit_buttons[u_code] = ubtn
+            unit_row.addWidget(ubtn)
+        gen_lay.addLayout(unit_row)
 
         self.lbl_refresh = QLabel()
         self.lbl_refresh.setStyleSheet("color: #B0C0D6; font-size: 12px;")
@@ -402,6 +427,7 @@ class SettingsDialog(QDialog):
             self.lang_combo.blockSignals(False)
 
         self._select_poll(self._selected_poll)
+        self._select_unit(self._selected_unit)
 
         if self.autostart_chk is not None:
             self.autostart_chk.setChecked(bool(self._autostart_getter()))
@@ -427,6 +453,12 @@ class SettingsDialog(QDialog):
         if seconds in self._poll_buttons and not self._poll_buttons[seconds].isChecked():
             self._poll_buttons[seconds].setChecked(True)
 
+    def _select_unit(self, unit_code: str) -> None:
+        resolved = normalize_glucose_unit(unit_code)
+        self._selected_unit = resolved
+        if resolved in self._unit_buttons and not self._unit_buttons[resolved].isChecked():
+            self._unit_buttons[resolved].setChecked(True)
+
     def _on_lang_changed(self) -> None:
         code = self.lang_combo.currentData()
         if code:
@@ -449,6 +481,7 @@ class SettingsDialog(QDialog):
         self.setWindowTitle(t("settings_title"))
         self.title_lbl.setText(t("settings_title"))
         self.lbl_lang.setText(t("settings_language"))
+        self.lbl_unit.setText(t("settings_unit"))
         self.lbl_refresh.setText(t("settings_refresh"))
         for sec, key in REFRESH_OPTIONS:
             self._poll_buttons[sec].setText(t(key))
@@ -558,6 +591,7 @@ class SettingsDialog(QDialog):
         cfg = self.config_manager.data
         cfg["language"] = self.i18n.language
         cfg["poll_interval_seconds"] = int(self._selected_poll)
+        cfg["glucose_unit"] = self._selected_unit
         cfg["dexcom_v3"] = {
             "enabled": self.v3_enable_chk.isChecked(),
             "environment": str(self.v3_env_combo.currentData()),
